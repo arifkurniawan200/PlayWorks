@@ -169,7 +169,19 @@ export function BrandMark({ compact = false }: { compact?: boolean }) {
   return (
     <div className="flex items-center gap-2.5">
       <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-ink-800 border border-line shadow-sm">
-        <img src="/favicon.svg" alt="PlayWorks" className="h-6 w-6 pixelated" />
+        <svg
+          xmlns="http://www.w3.org/2000/svg"
+          viewBox="0 0 16 16"
+          shapeRendering="crispEdges"
+          className="h-6 w-6"
+          aria-hidden="true"
+        >
+          <rect width="16" height="16" rx="3" fill="#0b1613" />
+          <rect x="3" y="4" width="10" height="7" fill="#c98a4b" />
+          <rect x="4" y="5" width="8" height="4" fill="#34d399" />
+          <rect x="7" y="11" width="2" height="2" fill="#f5b942" />
+          <rect x="5" y="13" width="6" height="1" fill="#f5b942" />
+        </svg>
       </div>
       {!compact && (
         <div className="leading-tight">

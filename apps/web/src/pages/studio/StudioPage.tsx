@@ -129,7 +129,7 @@ export function StudioPage() {
   const [zoneTool, setZoneTool] = useState<'select' | ZoneKind>('select');
   const [collectibleLabel, setCollectibleLabel] = useState('Trofi Rahasia');
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(1);
+  const [zoom, setZoom] = useState(0.65);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const draggingRef = useRef(false);
