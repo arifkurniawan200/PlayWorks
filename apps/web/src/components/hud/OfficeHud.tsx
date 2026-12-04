@@ -19,6 +19,7 @@ import {
   IconHelp,
   IconLock,
   IconMap,
+  IconMic,
   IconMicOff,
   IconScreen,
   IconSearch,
@@ -46,6 +47,10 @@ export function OfficeHud({
   localUser,
   role,
   avatarScreenPos,
+  micOn,
+  camOn,
+  screenOn,
+  whiteboardOpen,
   onSelectFloor,
   onToggleLock,
   onToggleLofi,
@@ -62,6 +67,10 @@ export function OfficeHud({
   onKnockZone,
   onRespondKnock,
   onAcceptRing,
+  onToggleMic,
+  onToggleCam,
+  onToggleScreen,
+  onOpenWhiteboard,
 }: {
   workspaceSlug: string;
   workspaceName: string;
@@ -70,6 +79,10 @@ export function OfficeHud({
   localUser: { name: string; avatar: AvatarAppearance };
   role: Role;
   avatarScreenPos: { x: number; y: number };
+  micOn: boolean;
+  camOn: boolean;
+  screenOn: boolean;
+  whiteboardOpen: boolean;
   onSelectFloor: (floorIndex: number) => void;
   onToggleLock: (zoneId: string) => void;
   onToggleLofi: () => void;
@@ -86,6 +99,10 @@ export function OfficeHud({
   onKnockZone: (zone: MapZone) => void;
   onRespondKnock: (knockId: string, allowed: boolean) => void;
   onAcceptRing: () => void;
+  onToggleMic: () => void;
+  onToggleCam: () => void;
+  onToggleScreen: () => void;
+  onOpenWhiteboard: () => void;
 }) {
   const {
     selfActorId,
@@ -729,24 +746,29 @@ export function OfficeHud({
         className="pointer-events-auto fixed bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1 island px-2.5 py-2"
       >
         <DockButton
-          icon={<IconMicOff size={17} />}
-          label="Mic"
-          onClick={() => pushToast('Audio spasial LiveKit diaktifkan pada Fase 3.', 'info')}
+          icon={micOn ? <IconMic size={17} /> : <IconMicOff size={17} />}
+          label={micOn ? 'Mic Aktif' : 'Mic Mati'}
+          active={micOn}
+          onClick={onToggleMic}
         />
         <DockButton
           icon={<IconVideo size={17} />}
           label="Kamera"
-          onClick={() => pushToast('Video LiveKit diaktifkan pada Fase 3.', 'info')}
+          active={camOn}
+          onClick={onToggleCam}
         />
         <DockButton
           icon={<IconScreen size={17} />}
           label="Layar"
-          onClick={() => pushToast('Berbagi layar PiP diaktifkan pada Fase 3.', 'info')}
+          active={screenOn}
+          highlight="gold"
+          onClick={onToggleScreen}
         />
         <DockButton
           icon={<IconBoard size={17} />}
           label="Papan"
-          onClick={() => pushToast('Whiteboard kolaboratif hadir pada Fase 3.', 'info')}
+          active={whiteboardOpen}
+          onClick={onOpenWhiteboard}
         />
         <div className="mx-1 h-7 w-px bg-line" />
         <DockButton

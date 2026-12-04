@@ -4,6 +4,7 @@ import type {
   HeartbeatPeerDTO,
   PeerState,
   ServerWsMessage,
+  WhiteboardStroke,
   WorkspaceHeartbeatResponse,
 } from '@playworks/shared';
 
@@ -34,9 +35,11 @@ interface WorkspaceRuntime {
   zonePasses: Map<string, Set<string>>;
   pendingKnocks: Map<string, PendingKnock>;
   chatHistory: ChatMessageDTO[];
+  whiteboards: Map<string, WhiteboardStroke[]>;
 }
 
 const MAX_CHAT_HISTORY = 50;
+const MAX_WB_STROKES = 400;
 
 function passKey(floorIndex: number, zoneId: string): string {
   return `${floorIndex}:${zoneId}`;
@@ -60,6 +63,7 @@ class InMemoryRoomHub {
         zonePasses: new Map(),
         pendingKnocks: new Map(),
         chatHistory: [],
+        whiteboards: new Map(),
       };
       this.rooms.set(workspaceId, rt);
     }
@@ -204,6 +208,27 @@ class InMemoryRoomHub {
 
   getChatHistory(workspaceId: string): ChatMessageDTO[] {
     return this.rooms.get(workspaceId)?.chatHistory ?? [];
+  }
+
+  getWhiteboardStrokes(workspaceId: string, boardId: string): WhiteboardStroke[] {
+    return this.rooms.get(workspaceId)?.whiteboards.get(boardId) ?? [];
+  }
+
+  addWhiteboardStroke(workspaceId: string, boardId: string, stroke: WhiteboardStroke): void {
+    const rt = this.getOrCreate(workspaceId);
+    let list = rt.whiteboards.get(boardId);
+    if (!list) {
+      list = [];
+      rt.whiteboards.set(boardId, list);
+    }
+    list.push(stroke);
+    if (list.length > MAX_WB_STROKES) {
+      list.splice(0, list.length - MAX_WB_STROKES);
+    }
+  }
+
+  clearWhiteboard(workspaceId: string, boardId: string): void {
+    this.rooms.get(workspaceId)?.whiteboards.set(boardId, []);
   }
 
   send(client: LiveClient, msg: ServerWsMessage): void {

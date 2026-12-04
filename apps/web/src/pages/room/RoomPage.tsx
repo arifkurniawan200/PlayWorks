@@ -12,13 +12,21 @@ import {
   type PresenceStatus,
   type Role,
   type RoomInfoResponse,
+  type WhiteboardStroke,
 } from '@playworks/shared';
 import { api, ApiClientError } from '../../lib/api';
 import { connectOfficeWs, type OfficeWsClient } from '../../lib/wsClient';
+import {
+  LiveKitSpatialController,
+  computeSpatialLinks,
+  type VideoTileState,
+} from '../../lib/livekitSpatial';
 import { ambientAudio } from '../../engine/audio';
 import { createOfficeEngine, type EmoteKind, type OfficeEngine } from '../../engine/world';
 import { BrandMark } from '../../components/ui/Primitives';
 import { OfficeHud } from '../../components/hud/OfficeHud';
+import { MediaOverlay } from '../../components/hud/MediaOverlay';
+import { WhiteboardModal } from '../../components/hud/WhiteboardModal';
 import { AvatarCustomizer } from './AvatarCustomizer';
 import { useRoomStore } from './roomStore';
 
@@ -33,6 +41,7 @@ export function RoomPage() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<OfficeEngine | null>(null);
   const wsRef = useRef<OfficeWsClient | null>(null);
+  const lkRef = useRef<LiveKitSpatialController | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [fatalError, setFatalError] = useState<string | null>(null);
@@ -43,12 +52,45 @@ export function RoomPage() {
   const [currentFloorIdx, setCurrentFloorIdx] = useState(0);
   const [avatarScreenPos, setAvatarScreenPos] = useState({ x: 640, y: 360 });
 
+  // LiveKit media UI state
+  const [micOn, setMicOn] = useState(false);
+  const [camOn, setCamOn] = useState(false);
+  const [screenOn, setScreenOn] = useState(false);
+  const [videos, setVideos] = useState<VideoTileState[]>([]);
+
+  // Collaborative Whiteboard state
+  const [wbOpen, setWbOpen] = useState(false);
+  const [wbBoardId, setWbBoardId] = useState('board_sprint');
+  const [wbTitle, setWbTitle] = useState('Papan Tulis Kolaborasi');
+  const [wbStrokesByBoard, setWbStrokesByBoard] = useState<Record<string, WhiteboardStroke[]>>({});
+
   // Join form state
   const [guestName, setGuestName] = useState('');
   const [guestPassword, setGuestPassword] = useState('');
   const [guestAvatar, setGuestAvatar] = useState<AvatarAppearance>({ ...DEFAULT_AVATAR });
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
+
+  const refreshSpatialLinks = useCallback(() => {
+    const eng = engineRef.current;
+    if (!eng || !mapData) return;
+    const pos = eng.getLocalPos();
+    const s = useRoomStore.getState();
+    const links = computeSpatialLinks(
+      {
+        x: pos.x,
+        y: pos.y,
+        zoneId: pos.zoneId,
+        quietMode: s.status === 'focus' || s.focusRemainingSec > 0,
+      },
+      Object.values(s.peers),
+      mapData.zones,
+      currentFloorIdx,
+      s.selfActorId,
+    );
+    eng.setConnectedAudioPeers(new Set(links.keys()));
+    lkRef.current?.updateSpatialLinks(links);
+  }, [mapData, currentFloorIdx]);
 
   const loadRoomMap = useCallback(async (targetSlug: string, floorIdx = 0) => {
     try {
@@ -136,12 +178,40 @@ export function RoomPage() {
     [slug],
   );
 
+  const openWhiteboard = useCallback((boardId: string, title: string) => {
+    setWbBoardId(boardId);
+    setWbTitle(title);
+    setWbOpen(true);
+    wsRef.current?.send({ type: 'wb_request', boardId });
+  }, []);
+
+  // LiveKit Spatial Controller lifecycle per workspace + floor
+  useEffect(() => {
+    if (loading || !identity || !mapData) return;
+    const ctrl = new LiveKitSpatialController(slug, currentFloorIdx, (st) => {
+      setMicOn(st.micOn);
+      setCamOn(st.camOn);
+      setScreenOn(st.screenOn);
+      setVideos(st.videos);
+    });
+    lkRef.current = ctrl;
+    return () => {
+      ctrl.disconnect();
+      lkRef.current = null;
+      setMicOn(false);
+      setCamOn(false);
+      setScreenOn(false);
+      setVideos([]);
+    };
+  }, [loading, identity, mapData, slug, currentFloorIdx]);
+
   // Mount Canvas 2D engine once loading finishes and map & identity & canvas DOM are ready
   useEffect(() => {
     if (loading || !mapData || !identity || !canvasRef.current) return;
     const engine = createOfficeEngine(canvasRef.current, mapData, {
       onZoneChange: (_zones, primary) => {
         useRoomStore.getState().setActiveZone(primary);
+        refreshSpatialLinks();
       },
       onPortalEnter: (portal) => {
         const targetIdx = portal.target?.floorIndex ?? 1;
@@ -160,7 +230,8 @@ export function RoomPage() {
             .getState()
             .pushToast(String(obj.props?.message ?? 'Papan pengumuman kantor.'), 'info');
         } else if (obj.kind === 'whiteboard') {
-          useRoomStore.getState().pushToast('Whiteboard kolaboratif hadir di Fase 3!', 'gold');
+          const bid = String(obj.props?.boardId ?? obj.id);
+          openWhiteboard(bid, bid === 'board_sprint' ? 'Papan Tulis — Ruang Sprint Alpha' : 'Papan Tulis — Pods');
         } else if (obj.kind === 'coffee_machine') {
           engine.showEmote('coffee');
           wsRef.current?.send({ type: 'emote', emote: 'coffee' });
@@ -185,6 +256,7 @@ export function RoomPage() {
           sitting: pos.sitting,
           zoneId: pos.zoneId,
         });
+        refreshSpatialLinks();
       },
       onManualInput: () => {
         if (useRoomStore.getState().followingActorId) {
@@ -211,9 +283,9 @@ export function RoomPage() {
       engine.destroy();
       engineRef.current = null;
     };
-  }, [loading, mapData, identity, floors, handleSelectFloor]);
+  }, [loading, mapData, identity, floors, handleSelectFloor, openWhiteboard, refreshSpatialLinks]);
 
-  // Connect WebSocket for live multiplayer sync on current workspace + floor
+  // Connect WebSocket for live multiplayer & whiteboard sync
   useEffect(() => {
     if (loading || !identity || !mapData) return;
 
@@ -269,15 +341,13 @@ export function RoomPage() {
                 focusEndsAt: p.focusEndsAt,
               });
             }
+            refreshSpatialLinks();
             break;
           }
 
           case 'peer_join': {
             s.upsertPeer(msg.peer);
-            if (
-              msg.peer.actorId !== s.selfActorId &&
-              msg.peer.floorIndex === currentFloorIdx
-            ) {
+            if (msg.peer.actorId !== s.selfActorId && msg.peer.floorIndex === currentFloorIdx) {
               eng?.upsertRemote({
                 id: msg.peer.actorId,
                 name: msg.peer.name,
@@ -291,6 +361,7 @@ export function RoomPage() {
                 focusEndsAt: msg.peer.focusEndsAt,
               });
               s.pushToast(`${msg.peer.name} bergabung ke kantor.`, 'mint');
+              refreshSpatialLinks();
             }
             break;
           }
@@ -299,6 +370,7 @@ export function RoomPage() {
             const departing = s.peers[msg.actorId];
             s.removePeer(msg.actorId);
             eng?.removeRemote(msg.actorId);
+            refreshSpatialLinks();
             if (departing && msg.actorId !== s.selfActorId) {
               s.pushToast(`${departing.name} keluar dari kantor.`, 'info');
             }
@@ -327,7 +399,7 @@ export function RoomPage() {
                 customStatus: peer.customStatus,
                 focusEndsAt: peer.focusEndsAt,
               });
-              // Auto-walk if currently following this peer
+              refreshSpatialLinks();
               if (s.followingActorId === msg.actorId) {
                 eng?.walkToTile(Math.floor(msg.x), Math.floor(msg.y));
               }
@@ -429,6 +501,25 @@ export function RoomPage() {
             break;
           }
 
+          case 'wb_snapshot': {
+            setWbStrokesByBoard((prev) => ({ ...prev, [msg.boardId]: msg.strokes }));
+            break;
+          }
+
+          case 'wb_stroke': {
+            setWbStrokesByBoard((prev) => ({
+              ...prev,
+              [msg.boardId]: [...(prev[msg.boardId] ?? []), msg.stroke],
+            }));
+            break;
+          }
+
+          case 'wb_clear': {
+            setWbStrokesByBoard((prev) => ({ ...prev, [msg.boardId]: [] }));
+            s.pushToast(`Papan tulis dibersihkan oleh ${msg.byName}.`, 'info');
+            break;
+          }
+
           case 'error': {
             s.pushToast(msg.message, 'danger');
             break;
@@ -442,7 +533,7 @@ export function RoomPage() {
       client.close();
       wsRef.current = null;
     };
-  }, [loading, identity, mapData, slug, currentFloorIdx]);
+  }, [loading, identity, mapData, slug, currentFloorIdx, refreshSpatialLinks]);
 
   // Co-Focus Pomodoro 1-second ticker
   useEffect(() => {
@@ -463,11 +554,12 @@ export function RoomPage() {
             focusEndsAt: null,
           });
           wsRef.current?.send({ type: 'emote', emote: 'celebrate' });
+          refreshSpatialLinks();
         }
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [refreshSpatialLinks]);
 
   async function handleGuestJoin(e: React.FormEvent) {
     e.preventDefault();
@@ -500,6 +592,41 @@ export function RoomPage() {
     }
   }
 
+  async function handleToggleMic() {
+    try {
+      const active = await lkRef.current?.toggleMic();
+      useRoomStore.getState().pushToast(active ? 'Mikrofon aktif.' : 'Mikrofon dimatikan.', active ? 'mint' : 'info');
+    } catch {
+      useRoomStore
+        .getState()
+        .pushToast('LiveKit SFU belum terhubung — jalankan "npm run livekit" atau cek izin mikrofon.', 'gold');
+    }
+  }
+
+  async function handleToggleCam() {
+    try {
+      const active = await lkRef.current?.toggleCamera();
+      useRoomStore.getState().pushToast(active ? 'Kamera aktif.' : 'Kamera dimatikan.', active ? 'mint' : 'info');
+    } catch {
+      useRoomStore
+        .getState()
+        .pushToast('LiveKit SFU belum terhubung — jalankan "npm run livekit" atau cek izin kamera.', 'gold');
+    }
+  }
+
+  async function handleToggleScreen() {
+    try {
+      const active = await lkRef.current?.toggleScreenShare();
+      useRoomStore
+        .getState()
+        .pushToast(active ? 'Berbagi layar dimulai.' : 'Berbagi layar dihentikan.', active ? 'gold' : 'info');
+    } catch {
+      useRoomStore
+        .getState()
+        .pushToast('Gagal berbagi layar — pastikan LiveKit SFU aktif & izin layar diberikan.', 'gold');
+    }
+  }
+
   const handleToggleFocus = useCallback(() => {
     const s = useRoomStore.getState();
     if (s.focusRemainingSec > 0) {
@@ -516,6 +643,7 @@ export function RoomPage() {
         customStatus: s.customStatus,
         focusEndsAt: null,
       });
+      refreshSpatialLinks();
       s.pushToast('Mode Fokus dihentikan.', 'info');
     } else {
       const endsAt = s.startFocus(25);
@@ -531,9 +659,10 @@ export function RoomPage() {
         customStatus: s.customStatus,
         focusEndsAt: endsAt,
       });
+      refreshSpatialLinks();
       s.pushToast('Mode Co-Focus 25 menit aktif! Audio luar diredam.', 'gold');
     }
-  }, [identity]);
+  }, [identity, refreshSpatialLinks]);
 
   function handleJoinCoFocus(endsAt: number, peerName: string) {
     const s = useRoomStore.getState();
@@ -546,6 +675,7 @@ export function RoomPage() {
       customStatus: s.customStatus,
       focusEndsAt: endsAt,
     });
+    refreshSpatialLinks();
     s.pushToast(`Timer Co-Focus disinkronkan dengan ${peerName}!`, 'gold');
   }
 
@@ -553,7 +683,6 @@ export function RoomPage() {
     const currentlyLocked = Boolean(useRoomStore.getState().lockedZones[zoneId]);
     const nextLocked = !currentlyLocked;
     wsRef.current?.send({ type: 'zone_lock', zoneId, locked: nextLocked });
-    // Optimistic local feedback if WS offline
     if (!useRoomStore.getState().wsConnected) {
       useRoomStore.getState().setZoneLocked(zoneId, nextLocked);
       engineRef.current?.setRoomLocked(zoneId, nextLocked);
@@ -617,6 +746,7 @@ export function RoomPage() {
       customStatus: s.customStatus,
       focusEndsAt: s.focusEndsAt,
     });
+    refreshSpatialLinks();
   }
 
   function handleSendChat(scope: ChatScope, text: string, toActorId?: string) {
@@ -688,6 +818,19 @@ export function RoomPage() {
       engineRef.current?.walkToTile(Math.floor(ring.x), Math.floor(ring.y));
     }
     useRoomStore.getState().pushToast(`Menuju lokasi ${ring.fromName}...`, 'mint');
+  }
+
+  function handleCommitWbStroke(boardId: string, stroke: WhiteboardStroke) {
+    setWbStrokesByBoard((prev) => ({
+      ...prev,
+      [boardId]: [...(prev[boardId] ?? []), stroke],
+    }));
+    wsRef.current?.send({ type: 'wb_stroke', boardId, stroke });
+  }
+
+  function handleClearWb(boardId: string) {
+    setWbStrokesByBoard((prev) => ({ ...prev, [boardId]: [] }));
+    wsRef.current?.send({ type: 'wb_clear', boardId });
   }
 
   if (loading) {
@@ -805,6 +948,7 @@ export function RoomPage() {
   return (
     <div className="relative h-full w-full overflow-hidden bg-ink-900">
       <canvas ref={canvasRef} className="block h-full w-full cursor-pointer pixelated" />
+      <MediaOverlay videos={videos} />
       <OfficeHud
         workspaceSlug={slug}
         workspaceName={roomInfo.name}
@@ -813,6 +957,10 @@ export function RoomPage() {
         localUser={{ name: identity.name, avatar: identity.avatar }}
         role={identity.role}
         avatarScreenPos={avatarScreenPos}
+        micOn={micOn}
+        camOn={camOn}
+        screenOn={screenOn}
+        whiteboardOpen={wbOpen}
         onSelectFloor={handleSelectFloor}
         onToggleLock={handleToggleLock}
         onToggleLofi={handleToggleLofi}
@@ -832,6 +980,24 @@ export function RoomPage() {
         onKnockZone={handleKnockZone}
         onRespondKnock={handleRespondKnock}
         onAcceptRing={handleAcceptRing}
+        onToggleMic={() => void handleToggleMic()}
+        onToggleCam={() => void handleToggleCam()}
+        onToggleScreen={() => void handleToggleScreen()}
+        onOpenWhiteboard={() => {
+          const z = useRoomStore.getState().activeZone;
+          const bid = z ? `board_${z.id}` : 'board_sprint';
+          openWhiteboard(bid, `Papan Tulis — ${z?.name ?? 'Kantor'}`);
+        }}
+      />
+      <WhiteboardModal
+        open={wbOpen}
+        boardId={wbBoardId}
+        title={wbTitle}
+        authorName={identity.name}
+        strokes={wbStrokesByBoard[wbBoardId] ?? []}
+        onClose={() => setWbOpen(false)}
+        onCommitStroke={handleCommitWbStroke}
+        onClearBoard={handleClearWb}
       />
     </div>
   );

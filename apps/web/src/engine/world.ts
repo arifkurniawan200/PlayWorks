@@ -79,6 +79,7 @@ export interface OfficeEngine {
   getLocalPos: () => { x: number; y: number; facing: Facing; sitting: boolean; zoneId: string | null };
   getLocalScreenPos: () => { x: number; y: number };
   upsertRemote: (remote: Omit<RemoteAvatarState, 'targetX' | 'targetY'>) => void;
+  setConnectedAudioPeers: (actorIds: Set<string>) => void;
   removeRemote: (id: string) => void;
   clearRemotes: () => void;
   destroy: () => void;
@@ -1156,6 +1157,11 @@ export function createOfficeEngine(
           emote: prev.emote,
           bubble: prev.bubble,
         });
+      }
+    },
+    setConnectedAudioPeers(actorIds) {
+      for (const r of remotes.values()) {
+        r.connectedAudio = actorIds.has(r.id);
       }
     },
     removeRemote(id) {

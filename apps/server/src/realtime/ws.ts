@@ -73,6 +73,25 @@ const clientMsgSchema = z.discriminatedUnion('type', [
     zoneId: z.string().max(64).optional(),
     zoneName: z.string().max(80).optional(),
   }),
+  z.object({
+    type: z.literal('wb_request'),
+    boardId: z.string().min(1).max(64),
+  }),
+  z.object({
+    type: z.literal('wb_stroke'),
+    boardId: z.string().min(1).max(64),
+    stroke: z.object({
+      id: z.string().min(1).max(64),
+      author: z.string().max(60),
+      color: z.string().max(24),
+      size: z.number().min(1).max(24),
+      points: z.array(z.tuple([z.number(), z.number()])).min(1).max(400),
+    }),
+  }),
+  z.object({
+    type: z.literal('wb_clear'),
+    boardId: z.string().min(1).max(64),
+  }),
 ]);
 
 function parseCookieHeader(header: string | undefined): Record<string, string> {
@@ -443,6 +462,36 @@ export function attachWebSocketServer(server: Server): WebSocketServer {
                   presenceStore.send(client, { type: 'chat_message', message: chatMsg });
                 }
               }
+              break;
+            }
+
+            case 'wb_request': {
+              presenceStore.send(client, {
+                type: 'wb_snapshot',
+                boardId: msg.boardId,
+                strokes: presenceStore.getWhiteboardStrokes(wsRow.id, msg.boardId),
+              });
+              break;
+            }
+
+            case 'wb_stroke': {
+              const stroke = { ...msg.stroke, author: client.peer.name };
+              presenceStore.addWhiteboardStroke(wsRow.id, msg.boardId, stroke);
+              presenceStore.broadcastWorkspace(
+                wsRow.id,
+                { type: 'wb_stroke', boardId: msg.boardId, stroke },
+                client.connectionId,
+              );
+              break;
+            }
+
+            case 'wb_clear': {
+              presenceStore.clearWhiteboard(wsRow.id, msg.boardId);
+              presenceStore.broadcastWorkspace(wsRow.id, {
+                type: 'wb_clear',
+                boardId: msg.boardId,
+                byName: client.peer.name,
+              });
               break;
             }
           }

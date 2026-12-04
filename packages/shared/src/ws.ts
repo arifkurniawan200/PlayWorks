@@ -53,6 +53,14 @@ export interface WorkspaceHeartbeatResponse {
   zoneCounts: Record<string, number>;
 }
 
+export interface WhiteboardStroke {
+  id: string;
+  author: string;
+  color: string;
+  size: number;
+  points: Array<[number, number]>;
+}
+
 // ------------------------- Client -> Server -------------------------
 
 export type ClientWsMessage =
@@ -83,7 +91,10 @@ export type ClientWsMessage =
       toActorId?: string;
       zoneId?: string;
       zoneName?: string;
-    };
+    }
+  | { type: 'wb_request'; boardId: string }
+  | { type: 'wb_stroke'; boardId: string; stroke: WhiteboardStroke }
+  | { type: 'wb_clear'; boardId: string };
 
 // ------------------------- Server -> Client -------------------------
 
@@ -142,4 +153,7 @@ export type ServerWsMessage =
       zoneName: string;
     }
   | { type: 'chat_message'; message: ChatMessageDTO }
+  | { type: 'wb_snapshot'; boardId: string; strokes: WhiteboardStroke[] }
+  | { type: 'wb_stroke'; boardId: string; stroke: WhiteboardStroke }
+  | { type: 'wb_clear'; boardId: string; byName: string }
   | { type: 'error'; message: string };
