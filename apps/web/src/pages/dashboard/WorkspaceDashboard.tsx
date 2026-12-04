@@ -12,6 +12,7 @@ import {
   type PlanId,
   type Role,
   type WorkspaceDetailDTO,
+  type WorkspaceHeartbeatResponse,
   type WorkspaceSummaryDTO,
 } from '@playworks/shared';
 import { api, ApiClientError } from '../../lib/api';
@@ -60,6 +61,7 @@ export function WorkspaceDashboard() {
   const [invites, setInvites] = useState<InviteDTO[]>([]);
   const [floors, setFloors] = useState<FloorDTO[]>([]);
   const [floorMap, setFloorMap] = useState<MapData | null>(null);
+  const [heartbeat, setHeartbeat] = useState<WorkspaceHeartbeatResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [accessError, setAccessError] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ text: string; tone: 'mint' | 'gold' | 'danger' } | null>(null);
@@ -99,16 +101,18 @@ export function WorkspaceDashboard() {
         return;
       }
 
-      const [memRes, invRes, flRes, mapRes] = await Promise.all([
+      const [memRes, invRes, flRes, mapRes, hbRes] = await Promise.all([
         api.members.list(slug),
         api.invites.list(slug),
         api.floors.list(slug),
         api.floors.get(slug, 0),
+        api.workspaces.heartbeat(slug).catch(() => null),
       ]);
       setMembers(memRes.members);
       setInvites(invRes.invites);
       setFloors(flRes.floors);
       setFloorMap(mapRes.map);
+      if (hbRes) setHeartbeat(hbRes);
     } catch (err) {
       if (err instanceof ApiClientError) {
         setAccessError(err.message);
@@ -128,6 +132,18 @@ export function WorkspaceDashboard() {
     }
     void loadWorkspace();
   }, [loaded, user, navigate, loadWorkspace]);
+
+  // Live Office Heartbeat polling every 4 seconds
+  useEffect(() => {
+    if (!ws || !DASHBOARD_ROLES.includes(ws.myRole)) return;
+    const id = window.setInterval(() => {
+      api.workspaces
+        .heartbeat(slug)
+        .then((hb) => setHeartbeat(hb))
+        .catch(() => {});
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [ws, slug]);
 
   async function patchSettings(patch: Parameters<typeof api.workspaces.update>[1], successMsg: string) {
     try {
@@ -323,7 +339,7 @@ export function WorkspaceDashboard() {
             <h1 className="text-lg font-bold text-fog-50 sm:text-xl">{ws.name}</h1>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-mint-400/35 bg-mint-400/10 px-2.5 py-0.5 text-xs font-semibold text-mint-400">
               <span className="h-1.5 w-1.5 rounded-full bg-mint-400" />
-              {ws.usage.onlineUsers} Online Sekarang
+              {heartbeat?.onlineUsers ?? ws.usage.onlineUsers} Online Sekarang
             </span>
           </div>
 
@@ -387,29 +403,33 @@ export function WorkspaceDashboard() {
                   </button>
                 </div>
 
-                {floorMap && <HeartbeatPreview map={floorMap} />}
+                {floorMap && <HeartbeatPreview map={floorMap} heartbeat={heartbeat} />}
 
                 {floorMap && (
                   <div className="flex flex-wrap gap-2">
                     {floorMap.zones
                       .filter((z) => z.kind === 'private' || z.kind === 'focus' || z.kind === 'lounge')
-                      .map((z) => (
-                        <span
-                          key={z.id}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-ink-900 px-2.5 py-1 text-xs text-fog-200"
-                        >
+                      .map((z) => {
+                        const occ = heartbeat?.zoneCounts[z.id] ?? 0;
+                        return (
                           <span
-                            className={`h-2 w-2 rounded-full ${
-                              z.kind === 'private'
-                                ? 'bg-cyan-400'
-                                : z.kind === 'focus'
-                                  ? 'bg-gold-400'
-                                  : 'bg-mint-400'
-                            }`}
-                          />
-                          {z.name}
-                        </span>
-                      ))}
+                            key={z.id}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-ink-900 px-2.5 py-1 text-xs text-fog-200"
+                          >
+                            <span
+                              className={`h-2 w-2 rounded-full ${
+                                z.kind === 'private'
+                                  ? 'bg-cyan-400'
+                                  : z.kind === 'focus'
+                                    ? 'bg-gold-400'
+                                    : 'bg-mint-400'
+                              }`}
+                            />
+                            <span>{z.name}</span>
+                            <span className="font-bold text-fog-50">{occ}</span>
+                          </span>
+                        );
+                      })}
                   </div>
                 )}
               </div>
@@ -970,17 +990,34 @@ export function WorkspaceDashboard() {
   );
 }
 
-function HeartbeatPreview({ map }: { map: MapData }) {
+function HeartbeatPreview({
+  map,
+  heartbeat,
+}: {
+  map: MapData;
+  heartbeat?: WorkspaceHeartbeatResponse | null;
+}) {
   const ref = useRef<HTMLCanvasElement | null>(null);
   useEffect(() => {
     const c = ref.current;
     if (!c) return;
-    drawMapPreview(c, map, [
-      { x: 21.5, y: 24.5, color: '#34d399' },
-      { x: 32, y: 10, color: '#4fd1e8' },
-      { x: 6, y: 12, color: '#f5b942' },
-    ]);
-  }, [map]);
+    const liveDots =
+      heartbeat && heartbeat.peers.length > 0
+        ? heartbeat.peers
+            .filter((p) => p.floorIndex === 0)
+            .map((p) => ({
+              x: p.x,
+              y: p.y,
+              color:
+                p.focusEndsAt && p.focusEndsAt > Date.now()
+                  ? '#f5b942'
+                  : p.zoneId === 'zone_sprint_alpha'
+                    ? '#4fd1e8'
+                    : '#34d399',
+            }))
+        : [];
+    drawMapPreview(c, map, liveDots);
+  }, [map, heartbeat]);
 
   return (
     <div className="overflow-hidden rounded-xl border border-line bg-ink-900">

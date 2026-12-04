@@ -21,6 +21,7 @@ import type {
   UpdateWorkspaceRequest,
   UserDTO,
   WorkspaceDetailDTO,
+  WorkspaceHeartbeatResponse,
   WorkspaceSummaryDTO,
 } from '@playworks/shared';
 
@@ -94,6 +95,8 @@ export const api = {
         body: JSON.stringify(body),
       }),
     get: (slug: string) => request<{ workspace: WorkspaceDetailDTO }>(`/workspaces/${slug}`),
+    heartbeat: (slug: string) =>
+      request<WorkspaceHeartbeatResponse>(`/workspaces/${slug}/heartbeat`),
     update: (slug: string, body: UpdateWorkspaceRequest) =>
       request<{ workspace: WorkspaceDetailDTO }>(`/workspaces/${slug}`, {
         method: 'PATCH',

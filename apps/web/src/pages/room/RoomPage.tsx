@@ -4,13 +4,17 @@ import {
   DEFAULT_AVATAR,
   createBasicLayout,
   type AvatarAppearance,
+  type ChatScope,
   type FloorDTO,
   type MapData,
+  type MapZone,
+  type PeerState,
   type PresenceStatus,
   type Role,
   type RoomInfoResponse,
 } from '@playworks/shared';
 import { api, ApiClientError } from '../../lib/api';
+import { connectOfficeWs, type OfficeWsClient } from '../../lib/wsClient';
 import { ambientAudio } from '../../engine/audio';
 import { createOfficeEngine, type EmoteKind, type OfficeEngine } from '../../engine/world';
 import { BrandMark } from '../../components/ui/Primitives';
@@ -28,6 +32,7 @@ export function RoomPage() {
   const { slug = '' } = useParams();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<OfficeEngine | null>(null);
+  const wsRef = useRef<OfficeWsClient | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [fatalError, setFatalError] = useState<string | null>(null);
@@ -35,6 +40,7 @@ export function RoomPage() {
   const [identity, setIdentity] = useState<ActiveIdentity | null>(null);
   const [floors, setFloors] = useState<FloorDTO[]>([]);
   const [mapData, setMapData] = useState<MapData | null>(null);
+  const [currentFloorIdx, setCurrentFloorIdx] = useState(0);
   const [avatarScreenPos, setAvatarScreenPos] = useState({ x: 640, y: 360 });
 
   // Join form state
@@ -44,8 +50,6 @@ export function RoomPage() {
   const [joining, setJoining] = useState(false);
   const [joinError, setJoinError] = useState<string | null>(null);
 
-  const store = useRoomStore();
-
   const loadRoomMap = useCallback(async (targetSlug: string, floorIdx = 0) => {
     try {
       const [{ floors: floorList }, floorRes] = await Promise.all([
@@ -54,11 +58,13 @@ export function RoomPage() {
       ]);
       setFloors(floorList);
       setMapData(floorRes.map);
+      setCurrentFloorIdx(floorRes.floor.floorIndex);
       useRoomStore.getState().setFloor(floorRes.floor.floorIndex, floorRes.floor.name);
     } catch (err) {
       if (import.meta.env.DEV) {
         setFloors([{ id: 'local-0', floorIndex: 0, name: 'Lt. 1', updatedAt: new Date().toISOString() }]);
         setMapData(createBasicLayout());
+        setCurrentFloorIdx(0);
         useRoomStore.getState().setFloor(0, 'Lt. 1');
         return;
       }
@@ -73,6 +79,7 @@ export function RoomPage() {
     setFatalError(null);
     setIdentity(null);
     setMapData(null);
+    useRoomStore.getState().resetRoomRuntime();
 
     api.rooms
       .info(slug)
@@ -93,7 +100,6 @@ export function RoomPage() {
         if (err instanceof ApiClientError && err.code === 'NOT_FOUND') {
           setFatalError(`Kantor "${slug}" tidak ditemukan.`);
         } else if (import.meta.env.DEV) {
-          // Offline dev fallback so the office engine can be previewed cleanly
           setRoomInfo({
             slug,
             name: 'PlayWorks Demo Office',
@@ -114,6 +120,21 @@ export function RoomPage() {
       ambientAudio.stopLoFi();
     };
   }, [slug, loadRoomMap]);
+
+  const handleSelectFloor = useCallback(
+    async (targetIdx: number) => {
+      try {
+        const res = await api.floors.get(slug, targetIdx);
+        setMapData(res.map);
+        setCurrentFloorIdx(res.floor.floorIndex);
+        useRoomStore.getState().setFloor(res.floor.floorIndex, res.floor.name);
+        useRoomStore.getState().pushToast(`Berpindah ke ${res.floor.name}`, 'info');
+      } catch {
+        useRoomStore.getState().pushToast('Lantai tidak tersedia.', 'danger');
+      }
+    },
+    [slug],
+  );
 
   // Mount Canvas 2D engine once loading finishes and map & identity & canvas DOM are ready
   useEffect(() => {
@@ -139,11 +160,10 @@ export function RoomPage() {
             .getState()
             .pushToast(String(obj.props?.message ?? 'Papan pengumuman kantor.'), 'info');
         } else if (obj.kind === 'whiteboard') {
-          useRoomStore
-            .getState()
-            .pushToast('Whiteboard kolaboratif hadir di Fase 3!', 'gold');
+          useRoomStore.getState().pushToast('Whiteboard kolaboratif hadir di Fase 3!', 'gold');
         } else if (obj.kind === 'coffee_machine') {
           engine.showEmote('coffee');
+          wsRef.current?.send({ type: 'emote', emote: 'coffee' });
           useRoomStore.getState().pushToast('Secangkir kopi panas siap menemani sprint!', 'mint');
         }
       },
@@ -156,27 +176,279 @@ export function RoomPage() {
           Math.abs(prev.x - x) > 4 || Math.abs(prev.y - y) > 4 ? { x, y } : prev,
         );
       },
+      onLocalMove: (pos) => {
+        wsRef.current?.send({
+          type: 'move',
+          x: pos.x,
+          y: pos.y,
+          facing: pos.facing,
+          sitting: pos.sitting,
+          zoneId: pos.zoneId,
+        });
+      },
+      onManualInput: () => {
+        if (useRoomStore.getState().followingActorId) {
+          useRoomStore.getState().setFollowingActorId(null);
+        }
+      },
+      onLockedZoneBump: (zone) => {
+        useRoomStore.getState().setBumpedLockedZone(zone);
+      },
     });
 
+    const s = useRoomStore.getState();
     engine.setLocalIdentity({
       name: identity.name,
       avatar: identity.avatar,
-      status: useRoomStore.getState().status,
-      customStatus: useRoomStore.getState().customStatus,
+      status: s.status,
+      customStatus: s.customStatus,
     });
+    engine.setLockedZones(s.lockedZones);
+    engine.setAllowedLockedZones(s.allowedLockedZones);
     engineRef.current = engine;
 
     return () => {
       engine.destroy();
       engineRef.current = null;
     };
-  }, [loading, mapData, identity]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [loading, mapData, identity, floors, handleSelectFloor]);
+
+  // Connect WebSocket for live multiplayer sync on current workspace + floor
+  useEffect(() => {
+    if (loading || !identity || !mapData) return;
+
+    const client = connectOfficeWs(slug, currentFloorIdx, {
+      onStatusChange: (connected) => {
+        useRoomStore.getState().setWsConnected(connected);
+        if (connected && engineRef.current) {
+          const pos = engineRef.current.getLocalPos();
+          client.send({
+            type: 'move',
+            x: pos.x,
+            y: pos.y,
+            facing: pos.facing,
+            sitting: pos.sitting,
+            zoneId: pos.zoneId,
+          });
+          const s = useRoomStore.getState();
+          client.send({
+            type: 'status',
+            status: s.status,
+            customStatus: s.customStatus,
+            focusEndsAt: s.focusEndsAt,
+          });
+        }
+      },
+      onMessage: (msg) => {
+        const s = useRoomStore.getState();
+        const eng = engineRef.current;
+
+        switch (msg.type) {
+          case 'snapshot': {
+            s.setSelfActorId(msg.selfActorId);
+            s.setPeersSnapshot(msg.peers);
+            s.setLockedZones(msg.lockedZones);
+            s.setAllowedLockedZones(msg.allowedLockedZones);
+            s.setChatHistory(msg.chatHistory);
+
+            eng?.clearRemotes();
+            eng?.setLockedZones(msg.lockedZones);
+            eng?.setAllowedLockedZones(msg.allowedLockedZones);
+            for (const p of msg.peers) {
+              if (p.actorId === msg.selfActorId || p.floorIndex !== currentFloorIdx) continue;
+              eng?.upsertRemote({
+                id: p.actorId,
+                name: p.name,
+                avatar: p.avatar,
+                x: p.x,
+                y: p.y,
+                facing: p.facing,
+                sitting: p.sitting,
+                status: p.status,
+                customStatus: p.customStatus,
+                focusEndsAt: p.focusEndsAt,
+              });
+            }
+            break;
+          }
+
+          case 'peer_join': {
+            s.upsertPeer(msg.peer);
+            if (
+              msg.peer.actorId !== s.selfActorId &&
+              msg.peer.floorIndex === currentFloorIdx
+            ) {
+              eng?.upsertRemote({
+                id: msg.peer.actorId,
+                name: msg.peer.name,
+                avatar: msg.peer.avatar,
+                x: msg.peer.x,
+                y: msg.peer.y,
+                facing: msg.peer.facing,
+                sitting: msg.peer.sitting,
+                status: msg.peer.status,
+                customStatus: msg.peer.customStatus,
+                focusEndsAt: msg.peer.focusEndsAt,
+              });
+              s.pushToast(`${msg.peer.name} bergabung ke kantor.`, 'mint');
+            }
+            break;
+          }
+
+          case 'peer_leave': {
+            const departing = s.peers[msg.actorId];
+            s.removePeer(msg.actorId);
+            eng?.removeRemote(msg.actorId);
+            if (departing && msg.actorId !== s.selfActorId) {
+              s.pushToast(`${departing.name} keluar dari kantor.`, 'info');
+            }
+            break;
+          }
+
+          case 'peer_move': {
+            s.updatePeerMove(msg.actorId, {
+              x: msg.x,
+              y: msg.y,
+              facing: msg.facing,
+              sitting: msg.sitting,
+              zoneId: msg.zoneId,
+            });
+            const peer = useRoomStore.getState().peers[msg.actorId];
+            if (peer && msg.actorId !== s.selfActorId && peer.floorIndex === currentFloorIdx) {
+              eng?.upsertRemote({
+                id: peer.actorId,
+                name: peer.name,
+                avatar: peer.avatar,
+                x: msg.x,
+                y: msg.y,
+                facing: msg.facing,
+                sitting: msg.sitting,
+                status: peer.status,
+                customStatus: peer.customStatus,
+                focusEndsAt: peer.focusEndsAt,
+              });
+              // Auto-walk if currently following this peer
+              if (s.followingActorId === msg.actorId) {
+                eng?.walkToTile(Math.floor(msg.x), Math.floor(msg.y));
+              }
+            }
+            break;
+          }
+
+          case 'peer_status': {
+            s.updatePeerStatus(msg.actorId, {
+              status: msg.status,
+              customStatus: msg.customStatus,
+              focusEndsAt: msg.focusEndsAt,
+            });
+            const peer = useRoomStore.getState().peers[msg.actorId];
+            if (peer && msg.actorId !== s.selfActorId && peer.floorIndex === currentFloorIdx) {
+              eng?.upsertRemote({
+                id: peer.actorId,
+                name: peer.name,
+                avatar: peer.avatar,
+                x: peer.x,
+                y: peer.y,
+                facing: peer.facing,
+                sitting: peer.sitting,
+                status: msg.status,
+                customStatus: msg.customStatus,
+                focusEndsAt: msg.focusEndsAt,
+              });
+            }
+            break;
+          }
+
+          case 'peer_emote': {
+            eng?.showRemoteEmote(msg.actorId, msg.emote);
+            break;
+          }
+
+          case 'peer_bubble': {
+            eng?.showRemoteBubble(msg.actorId, msg.text);
+            break;
+          }
+
+          case 'zone_lock_update': {
+            s.setZoneLocked(msg.zoneId, msg.locked);
+            eng?.setRoomLocked(msg.zoneId, msg.locked);
+            if (!msg.locked && s.bumpedLockedZone?.id === msg.zoneId) {
+              s.setBumpedLockedZone(null);
+            }
+            s.pushToast(
+              msg.locked
+                ? `Ruangan dikunci oleh ${msg.byName}.`
+                : `Kunci ruangan dibuka oleh ${msg.byName}.`,
+              msg.locked ? 'gold' : 'mint',
+            );
+            break;
+          }
+
+          case 'knock_request': {
+            s.pushKnock({
+              knockId: msg.knockId,
+              zoneId: msg.zoneId,
+              fromActorId: msg.fromActorId,
+              fromName: msg.fromName,
+            });
+            ambientAudio.playFocusChime();
+            break;
+          }
+
+          case 'knock_result': {
+            if (msg.allowed) {
+              s.grantLockedZonePass(msg.zoneId);
+              eng?.setAllowedLockedZones(useRoomStore.getState().allowedLockedZones);
+              s.pushToast(`${msg.byName} mengizinkan Anda masuk!`, 'mint');
+              eng?.walkToZone(msg.zoneId);
+            } else {
+              s.setBumpedLockedZone(null);
+              s.pushToast(`${msg.byName} belum dapat membuka pintu ruangan saat ini.`, 'danger');
+            }
+            break;
+          }
+
+          case 'ring_incoming': {
+            s.setIncomingRing({
+              fromActorId: msg.fromActorId,
+              fromName: msg.fromName,
+              floorIndex: msg.floorIndex,
+              x: msg.x,
+              y: msg.y,
+              zoneName: msg.zoneName,
+            });
+            ambientAudio.playFocusChime();
+            break;
+          }
+
+          case 'chat_message': {
+            s.appendChatMessage(msg.message);
+            if (msg.message.fromActorId !== s.selfActorId) {
+              eng?.showRemoteBubble(msg.message.fromActorId, msg.message.text.slice(0, 36), 3600);
+            }
+            break;
+          }
+
+          case 'error': {
+            s.pushToast(msg.message, 'danger');
+            break;
+          }
+        }
+      },
+    });
+
+    wsRef.current = client;
+    return () => {
+      client.close();
+      wsRef.current = null;
+    };
+  }, [loading, identity, mapData, slug, currentFloorIdx]);
 
   // Co-Focus Pomodoro 1-second ticker
   useEffect(() => {
     const timer = window.setInterval(() => {
       const s = useRoomStore.getState();
-      if (s.focusRemainingSec > 0) {
+      if (s.focusEndsAt) {
         const finished = s.tickFocus();
         const nextSec = useRoomStore.getState().focusRemainingSec;
         engineRef.current?.setFocusAura(nextSec > 0, nextSec);
@@ -184,6 +456,13 @@ export function RoomPage() {
           ambientAudio.playFocusChime();
           s.pushToast('Sesi Fokus 25m selesai! Yuk rehat 5 menit di Breakout Lounge.', 'mint');
           engineRef.current?.showEmote('celebrate');
+          wsRef.current?.send({
+            type: 'status',
+            status: 'available',
+            customStatus: useRoomStore.getState().customStatus,
+            focusEndsAt: null,
+          });
+          wsRef.current?.send({ type: 'emote', emote: 'celebrate' });
         }
       }
     }, 1000);
@@ -221,17 +500,6 @@ export function RoomPage() {
     }
   }
 
-  async function handleSelectFloor(targetIdx: number) {
-    try {
-      const res = await api.floors.get(slug, targetIdx);
-      setMapData(res.map);
-      store.setFloor(res.floor.floorIndex, res.floor.name);
-      store.pushToast(`Berpindah ke ${res.floor.name}`, 'info');
-    } catch {
-      store.pushToast('Lantai tidak tersedia.', 'danger');
-    }
-  }
-
   const handleToggleFocus = useCallback(() => {
     const s = useRoomStore.getState();
     if (s.focusRemainingSec > 0) {
@@ -242,65 +510,184 @@ export function RoomPage() {
         avatar: identity?.avatar ?? DEFAULT_AVATAR,
         status: 'available',
       });
+      wsRef.current?.send({
+        type: 'status',
+        status: 'available',
+        customStatus: s.customStatus,
+        focusEndsAt: null,
+      });
       s.pushToast('Mode Fokus dihentikan.', 'info');
     } else {
-      s.startFocus(25);
+      const endsAt = s.startFocus(25);
       engineRef.current?.setFocusAura(true, 25 * 60);
       engineRef.current?.setLocalIdentity({
         name: identity?.name ?? 'Anda',
         avatar: identity?.avatar ?? DEFAULT_AVATAR,
         status: 'focus',
       });
+      wsRef.current?.send({
+        type: 'status',
+        status: 'focus',
+        customStatus: s.customStatus,
+        focusEndsAt: endsAt,
+      });
       s.pushToast('Mode Co-Focus 25 menit aktif! Audio luar diredam.', 'gold');
     }
   }, [identity]);
 
+  function handleJoinCoFocus(endsAt: number, peerName: string) {
+    const s = useRoomStore.getState();
+    s.startFocusUntil(endsAt);
+    const rem = useRoomStore.getState().focusRemainingSec;
+    engineRef.current?.setFocusAura(rem > 0, rem);
+    wsRef.current?.send({
+      type: 'status',
+      status: 'focus',
+      customStatus: s.customStatus,
+      focusEndsAt: endsAt,
+    });
+    s.pushToast(`Timer Co-Focus disinkronkan dengan ${peerName}!`, 'gold');
+  }
+
   function handleToggleLock(zoneId: string) {
-    const locked = store.toggleZoneLock(zoneId);
-    engineRef.current?.setRoomLocked(zoneId, locked);
-    store.pushToast(
-      locked ? 'Ruangan dikunci — tamu luar perlu mengetuk.' : 'Kunci ruangan dibuka.',
-      locked ? 'gold' : 'mint',
-    );
+    const currentlyLocked = Boolean(useRoomStore.getState().lockedZones[zoneId]);
+    const nextLocked = !currentlyLocked;
+    wsRef.current?.send({ type: 'zone_lock', zoneId, locked: nextLocked });
+    // Optimistic local feedback if WS offline
+    if (!useRoomStore.getState().wsConnected) {
+      useRoomStore.getState().setZoneLocked(zoneId, nextLocked);
+      engineRef.current?.setRoomLocked(zoneId, nextLocked);
+    }
   }
 
   function handleToggleLofi() {
-    const next = !store.lofiEnabled;
+    const s = useRoomStore.getState();
+    const next = !s.lofiEnabled;
     ambientAudio.toggleLoFi(next);
-    store.setLofiEnabled(next);
-    store.pushToast(next ? 'Suara ambient Lo-Fi aktif.' : 'Suara ambient Lo-Fi dimatikan.', 'info');
+    s.setLofiEnabled(next);
+    s.pushToast(next ? 'Suara ambient Lo-Fi aktif.' : 'Suara ambient Lo-Fi dimatikan.', 'info');
   }
 
   function handleTriggerEmote(kind: EmoteKind) {
     engineRef.current?.showEmote(kind);
+    wsRef.current?.send({ type: 'emote', emote: kind });
     if (kind === 'celebrate') {
       engineRef.current?.showBubble('Deploy sukses!', 3200);
+      wsRef.current?.send({ type: 'bubble', text: 'Deploy sukses!' });
     }
   }
 
   function handleSetCustomStatus(text: string) {
-    store.setCustomStatus(text);
+    const s = useRoomStore.getState();
+    s.setCustomStatus(text);
     if (identity) {
       engineRef.current?.setLocalIdentity({
         name: identity.name,
         avatar: identity.avatar,
-        status: store.status,
+        status: s.status,
         customStatus: text,
       });
     }
-    if (text) engineRef.current?.showBubble(text, 3500);
+    wsRef.current?.send({
+      type: 'status',
+      status: s.status,
+      customStatus: text,
+      focusEndsAt: s.focusEndsAt,
+    });
+    if (text) {
+      engineRef.current?.showBubble(text, 3500);
+      wsRef.current?.send({ type: 'bubble', text });
+    }
   }
 
   function handleSetStatus(next: PresenceStatus) {
-    store.setStatus(next);
+    const s = useRoomStore.getState();
+    s.setStatus(next);
     if (identity) {
       engineRef.current?.setLocalIdentity({
         name: identity.name,
         avatar: identity.avatar,
         status: next,
-        customStatus: store.customStatus,
+        customStatus: s.customStatus,
       });
     }
+    wsRef.current?.send({
+      type: 'status',
+      status: next,
+      customStatus: s.customStatus,
+      focusEndsAt: s.focusEndsAt,
+    });
+  }
+
+  function handleSendChat(scope: ChatScope, text: string, toActorId?: string) {
+    const activeZone = useRoomStore.getState().activeZone;
+    wsRef.current?.send({
+      type: 'chat_send',
+      scope,
+      text,
+      toActorId,
+      zoneId: activeZone?.id,
+      zoneName: activeZone?.name,
+    });
+    engineRef.current?.showBubble(text.slice(0, 36), 3400);
+  }
+
+  function handleRingPeer(peer: PeerState) {
+    const activeZone = useRoomStore.getState().activeZone;
+    wsRef.current?.send({
+      type: 'ring_user',
+      toActorId: peer.actorId,
+      zoneName: activeZone?.name ?? 'Area Kantor',
+    });
+    useRoomStore.getState().pushToast(`Memanggil ${peer.name}...`, 'gold');
+  }
+
+  function handleToggleFollowPeer(peer: PeerState) {
+    const s = useRoomStore.getState();
+    if (s.followingActorId === peer.actorId) {
+      s.setFollowingActorId(null);
+      s.pushToast(`Berhenti mengikuti ${peer.name}.`, 'info');
+      return;
+    }
+    s.setFollowingActorId(peer.actorId);
+    s.pushToast(`Mengikuti ${peer.name} (tekan WASD untuk batal).`, 'mint');
+    if (peer.floorIndex !== currentFloorIdx) {
+      void handleSelectFloor(peer.floorIndex);
+    } else {
+      engineRef.current?.walkToTile(Math.floor(peer.x), Math.floor(peer.y));
+    }
+  }
+
+  function handleWalkToPeer(peer: PeerState) {
+    if (peer.floorIndex !== currentFloorIdx) {
+      void handleSelectFloor(peer.floorIndex);
+      return;
+    }
+    engineRef.current?.walkToTile(Math.floor(peer.x), Math.floor(peer.y));
+    useRoomStore.getState().pushToast(`Menghampiri ${peer.name}...`, 'info');
+  }
+
+  function handleKnockZone(zone: MapZone) {
+    wsRef.current?.send({ type: 'zone_knock', zoneId: zone.id });
+    useRoomStore.getState().setBumpedLockedZone(null);
+    useRoomStore.getState().pushToast(`Mengetuk pintu ${zone.name}...`, 'gold');
+  }
+
+  function handleRespondKnock(knockId: string, allowed: boolean) {
+    wsRef.current?.send({ type: 'knock_response', knockId, allowed });
+    useRoomStore.getState().removeKnock(knockId);
+  }
+
+  function handleAcceptRing() {
+    const ring = useRoomStore.getState().incomingRing;
+    if (!ring) return;
+    useRoomStore.getState().setIncomingRing(null);
+    if (ring.floorIndex !== currentFloorIdx) {
+      void handleSelectFloor(ring.floorIndex);
+    } else {
+      engineRef.current?.walkToTile(Math.floor(ring.x), Math.floor(ring.y));
+    }
+    useRoomStore.getState().pushToast(`Menuju lokasi ${ring.fromName}...`, 'mint');
   }
 
   if (loading) {
@@ -323,7 +710,6 @@ export function RoomPage() {
     );
   }
 
-  // PRE-JOIN SCREEN (Guest or Login)
   if (!identity || !mapData) {
     return (
       <div className="flex min-h-full items-center justify-center bg-ink-900 p-4">
@@ -432,12 +818,20 @@ export function RoomPage() {
         onToggleLofi={handleToggleLofi}
         onWalkToZone={(zid) => {
           const ok = engineRef.current?.walkToZone(zid);
-          if (ok) store.pushToast('Berjalan menuju zona...', 'info');
+          if (ok) useRoomStore.getState().pushToast('Berjalan menuju zona...', 'info');
         }}
+        onWalkToPeer={handleWalkToPeer}
         onTriggerEmote={handleTriggerEmote}
         onToggleFocus={handleToggleFocus}
+        onJoinCoFocus={handleJoinCoFocus}
         onSetCustomStatus={handleSetCustomStatus}
         onSetStatus={handleSetStatus}
+        onSendChat={handleSendChat}
+        onRingPeer={handleRingPeer}
+        onToggleFollowPeer={handleToggleFollowPeer}
+        onKnockZone={handleKnockZone}
+        onRespondKnock={handleRespondKnock}
+        onAcceptRing={handleAcceptRing}
       />
     </div>
   );

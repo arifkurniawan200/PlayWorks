@@ -22,6 +22,7 @@ import {
   toWorkspaceDetail,
   toWorkspaceSummary,
 } from '../lib/workspaceData';
+import { presenceStore } from '../realtime/presence';
 
 const createWorkspaceSchema = z.object({
   name: z.string().trim().min(2).max(60),
@@ -148,6 +149,12 @@ export const workspaceRoutes = new Hono()
     const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
     const role = requireWorkspaceRole(ws.id, user.id);
     return c.json({ workspace: toWorkspaceDetail(ws, role) });
+  })
+  .get('/:slug/heartbeat', async (c) => {
+    const user = await requireUser(c);
+    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    return c.json(presenceStore.getHeartbeat(ws.id));
   })
   .patch('/:slug', async (c) => {
     const user = await requireUser(c);

@@ -2,9 +2,11 @@ import {
   DEFAULT_AVATAR,
   TILE_SIZE,
   inBounds,
+  pointInZone,
   tileIndex,
   zonesAt,
   type AvatarAppearance,
+  type EmoteType,
   type Facing,
   type MapData,
   type MapObject,
@@ -15,7 +17,7 @@ import { drawPixelAvatar, getAtlas, getObjectSprite, type PixelAtlas } from './a
 import { OBJECT_CATALOG } from './catalog';
 import { findPath, type TilePoint } from './pathfinding';
 
-export type EmoteKind = 'wave' | 'coffee' | 'sparkle' | 'celebrate';
+export type EmoteKind = EmoteType;
 
 export interface RemoteAvatarState {
   id: string;
@@ -29,8 +31,11 @@ export interface RemoteAvatarState {
   sitting: boolean;
   status: PresenceStatus;
   customStatus?: string;
-  focusRemainingSec?: number | null;
+  focusEndsAt?: number | null;
   connectedAudio?: boolean;
+  walkCycle?: number;
+  emote?: { kind: EmoteKind; until: number } | null;
+  bubble?: { text: string; until: number } | null;
 }
 
 export interface EngineCallbacks {
@@ -40,6 +45,15 @@ export interface EngineCallbacks {
   onLocalScreenPos?: (screenX: number, screenY: number) => void;
   onZoomChange?: (zoom: number) => void;
   onCollectibleFound?: (collectibleId: string, label: string) => void;
+  onLocalMove?: (pos: {
+    x: number;
+    y: number;
+    facing: Facing;
+    sitting: boolean;
+    zoneId: string | null;
+  }) => void;
+  onManualInput?: () => void;
+  onLockedZoneBump?: (zone: MapZone) => void;
 }
 
 export interface OfficeEngine {
@@ -52,15 +66,21 @@ export interface OfficeEngine {
   }) => void;
   setFocusAura: (active: boolean, remainingSec?: number) => void;
   setRoomLocked: (zoneId: string, locked: boolean) => void;
+  setLockedZones: (lockedMap: Record<string, boolean>) => void;
+  setAllowedLockedZones: (zoneIds: string[]) => void;
   showEmote: (kind: EmoteKind) => void;
   showBubble: (text: string, durationMs?: number) => void;
+  showRemoteEmote: (id: string, kind: EmoteKind) => void;
+  showRemoteBubble: (id: string, text: string, durationMs?: number) => void;
   walkToTile: (tx: number, ty: number) => boolean;
   walkToZone: (zoneId: string) => boolean;
   setZoom: (zoom: number) => void;
   getZoom: () => number;
+  getLocalPos: () => { x: number; y: number; facing: Facing; sitting: boolean; zoneId: string | null };
   getLocalScreenPos: () => { x: number; y: number };
   upsertRemote: (remote: Omit<RemoteAvatarState, 'targetX' | 'targetY'>) => void;
   removeRemote: (id: string) => void;
+  clearRemotes: () => void;
   destroy: () => void;
 }
 
@@ -76,7 +96,7 @@ interface ConfettiParticle {
 }
 
 const ZOOM_STEPS = [1, 1.5, 2, 2.5];
-const WALK_SPEED = 5.4; // tiles per second
+const WALK_SPEED = 5.4;
 
 export function createOfficeEngine(
   canvas: HTMLCanvasElement,
@@ -90,6 +110,7 @@ export function createOfficeEngine(
   let floorBuffer: HTMLCanvasElement | null = null;
   let solidGrid = new Uint8Array(map.width * map.height);
   const lockedZones = new Set<string>();
+  const allowedLockedZones = new Set<string>();
   const collectedIds = new Set<string>();
 
   // Local player state
@@ -105,6 +126,15 @@ export function createOfficeEngine(
   let activePath: TilePoint[] = [];
   let pathMarker: { x: number; y: number; until: number } | null = null;
 
+  // Network move throttle state
+  let lastEmitTs = 0;
+  let lastEmitX = px;
+  let lastEmitY = py;
+  let lastEmitFacing: Facing = facing;
+  let lastEmitSitting = sitting;
+  let currentPrimaryZoneId: string | null = null;
+  let lastBumpTs = 0;
+
   // Co-focus aura & diegetic overlays
   let focusActive = false;
   let focusRemainingSec = 0;
@@ -112,7 +142,7 @@ export function createOfficeEngine(
   let activeBubble: { text: string; until: number } | null = null;
   const confetti: ConfettiParticle[] = [];
 
-  // Remote avatars (ready for Phase 2 WebSocket sync)
+  // Remote avatars
   const remotes = new Map<string, RemoteAvatarState>();
 
   // Camera
@@ -126,7 +156,6 @@ export function createOfficeEngine(
   let lastZoneSig = '';
   let lastPortalId: string | null = null;
 
-  // Input state
   const keys = new Set<string>();
 
   function rebuildStaticBuffers() {
@@ -165,7 +194,6 @@ export function createOfficeEngine(
       }
     }
 
-    // Flat floor objects (spawn rug, stairs)
     for (const obj of map.objects) {
       const spec = OBJECT_CATALOG[obj.kind];
       if (!spec.flat) continue;
@@ -189,9 +217,54 @@ export function createOfficeEngine(
     camY = py * TILE_SIZE;
   }
 
+  function lockedZoneBlockingTile(tx: number, ty: number): MapZone | null {
+    if (lockedZones.size === 0) return null;
+    const curTx = Math.floor(px);
+    const curTy = Math.floor(py);
+    for (const z of map.zones) {
+      if (z.kind !== 'private' || !lockedZones.has(z.id)) continue;
+      if (allowedLockedZones.has(z.id)) continue;
+      if (pointInZone(z, curTx, curTy)) continue; // already inside
+      if (pointInZone(z, tx, ty)) return z;
+    }
+    return null;
+  }
+
   function isTileBlocked(tx: number, ty: number): boolean {
     if (!inBounds(map, tx, ty)) return true;
-    return solidGrid[tileIndex(map, tx, ty)] === 1;
+    if (solidGrid[tileIndex(map, tx, ty)] === 1) return true;
+    if (lockedZoneBlockingTile(tx, ty)) return true;
+    return false;
+  }
+
+  function maybeNotifyLockedBump(tx: number, ty: number) {
+    const z = lockedZoneBlockingTile(tx, ty);
+    if (!z) return;
+    const now = performance.now();
+    if (now - lastBumpTs > 1200) {
+      lastBumpTs = now;
+      callbacks.onLockedZoneBump?.(z);
+    }
+  }
+
+  function emitLocalMoveIfNeeded(now: number, force = false) {
+    const moved =
+      Math.hypot(px - lastEmitX, py - lastEmitY) > 0.04 ||
+      facing !== lastEmitFacing ||
+      sitting !== lastEmitSitting;
+    if (!force && (!moved || now - lastEmitTs < 65)) return;
+    lastEmitTs = now;
+    lastEmitX = px;
+    lastEmitY = py;
+    lastEmitFacing = facing;
+    lastEmitSitting = sitting;
+    callbacks.onLocalMove?.({
+      x: Math.round(px * 100) / 100,
+      y: Math.round(py * 100) / 100,
+      facing,
+      sitting,
+      zoneId: currentPrimaryZoneId,
+    });
   }
 
   function findNearbyChairOrInteractable(cx: number, cy: number): MapObject | null {
@@ -234,6 +307,8 @@ export function createOfficeEngine(
       py = obj.y + 0.5;
       facing = obj.facing ?? spec.defaultSitFacing ?? 'up';
       sitting = true;
+      evaluateZones();
+      emitLocalMoveIfNeeded(performance.now(), true);
       return;
     }
     if (spec.interactable) {
@@ -263,10 +338,13 @@ export function createOfficeEngine(
     const tx = Math.floor(px);
     const ty = Math.floor(py);
     const active = zonesAt(map, tx, ty);
+    const primary = active[0] ?? null;
+    currentPrimaryZoneId = primary?.id ?? null;
+
     const sig = active.map((z) => z.id).join(',');
     if (sig !== lastZoneSig) {
       lastZoneSig = sig;
-      callbacks.onZoneChange?.(active, active[0] ?? null);
+      callbacks.onZoneChange?.(active, primary);
     }
 
     const portal = active.find((z) => z.kind === 'portal') ?? null;
@@ -277,7 +355,6 @@ export function createOfficeEngine(
       lastPortalId = null;
     }
 
-    // Auto-collect collectible if stepped directly onto its tile
     for (const obj of map.objects) {
       if (obj.kind !== 'collectible') continue;
       const cid = String(obj.props?.collectibleId ?? obj.id);
@@ -324,6 +401,7 @@ export function createOfficeEngine(
     if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
       keys.add(k);
       activePath = [];
+      callbacks.onManualInput?.();
       if (sitting) sitting = false;
     } else if (k === 'e') {
       const obj = findNearbyChairOrInteractable(px, py);
@@ -360,7 +438,14 @@ export function createOfficeEngine(
     const ty = Math.floor(world.y / TILE_SIZE);
     if (!inBounds(map, tx, ty)) return;
 
-    // Clicking an adjacent chair / interactable object directly interacts
+    callbacks.onManualInput?.();
+
+    const blockedZone = lockedZoneBlockingTile(tx, ty);
+    if (blockedZone) {
+      callbacks.onLockedZoneBump?.(blockedZone);
+      return;
+    }
+
     const clickedObj = map.objects.find((o) => {
       const spec = OBJECT_CATALOG[o.kind];
       return tx >= o.x && tx < o.x + spec.w && ty >= o.y && ty < o.y + spec.h;
@@ -385,12 +470,15 @@ export function createOfficeEngine(
     if (path.length > 0) {
       sitting = false;
       activePath = path;
-      pathMarker = { x: path[path.length - 1].x, y: path[path.length - 1].y, until: performance.now() + 900 };
+      pathMarker = {
+        x: path[path.length - 1].x,
+        y: path[path.length - 1].y,
+        until: performance.now() + 900,
+      };
     }
   }
 
   function update(dt: number, now: number) {
-    // 1. Local keyboard or path movement
     let vx = 0;
     let vy = 0;
     if (keys.has('w') || keys.has('arrowup')) vy -= 1;
@@ -408,8 +496,16 @@ export function createOfficeEngine(
       const nx = px + vx * step;
       const ny = py + vy * step;
 
-      if (!isTileBlocked(Math.floor(nx), Math.floor(py))) px = nx;
-      if (!isTileBlocked(Math.floor(px), Math.floor(ny))) py = ny;
+      if (!isTileBlocked(Math.floor(nx), Math.floor(py))) {
+        px = nx;
+      } else {
+        maybeNotifyLockedBump(Math.floor(nx), Math.floor(py));
+      }
+      if (!isTileBlocked(Math.floor(px), Math.floor(ny))) {
+        py = ny;
+      } else {
+        maybeNotifyLockedBump(Math.floor(px), Math.floor(ny));
+      }
 
       if (Math.abs(vx) > Math.abs(vy)) {
         facing = vx < 0 ? 'left' : 'right';
@@ -444,17 +540,34 @@ export function createOfficeEngine(
     if (moving) {
       walkCycle += dt * 8;
       evaluateZones();
+      emitLocalMoveIfNeeded(now, false);
     } else {
-      walkCycle = 0;
+      if (walkCycle !== 0) {
+        walkCycle = 0;
+        emitLocalMoveIfNeeded(now, true);
+      }
     }
 
-    // 2. Smooth remote avatar interpolation (Phase 2 ready)
+    // Smooth remote avatar interpolation + walk animation
     for (const r of remotes.values()) {
-      r.x += (r.targetX - r.x) * Math.min(1, dt * 10);
-      r.y += (r.targetY - r.y) * Math.min(1, dt * 10);
+      const dx = r.targetX - r.x;
+      const dy = r.targetY - r.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > 0.02) {
+        const factor = Math.min(1, dt * 11);
+        r.x += dx * factor;
+        r.y += dy * factor;
+        r.walkCycle = (r.walkCycle ?? 0) + dt * 8;
+      } else {
+        r.x = r.targetX;
+        r.y = r.targetY;
+        r.walkCycle = 0;
+      }
+      if (r.emote && now > r.emote.until) r.emote = null;
+      if (r.bubble && now > r.bubble.until) r.bubble = null;
     }
 
-    // 3. Confetti physics
+    // Confetti physics
     for (let i = confetti.length - 1; i >= 0; i--) {
       const p = confetti[i];
       p.life += dt;
@@ -467,7 +580,7 @@ export function createOfficeEngine(
       p.vy += 120 * dt;
     }
 
-    // 4. Camera follow clamped to map bounds
+    // Camera follow clamped to map
     const targetCamX = px * TILE_SIZE;
     const targetCamY = py * TILE_SIZE;
     camX += (targetCamX - camX) * Math.min(1, dt * 8);
@@ -489,13 +602,32 @@ export function createOfficeEngine(
       camY = Math.max(halfViewH - 48, Math.min(mapH - halfViewH + 48, camY));
     }
 
-    // Expire transient bubbles/emotes
     if (activeEmote && now > activeEmote.until) activeEmote = null;
     if (activeBubble && now > activeBubble.until) activeBubble = null;
     if (pathMarker && now > pathMarker.until) pathMarker = null;
   }
 
+  function drawFocusAuraRing(cx: number, cy: number, now: number) {
+    const pulse = Math.sin(now * 0.004) * 3;
+    const radius = 38 + pulse;
+    const grad = ctx.createRadialGradient(cx, cy, 6, cx, cy, radius);
+    grad.addColorStop(0, 'rgba(245, 185, 66, 0.22)');
+    grad.addColorStop(0.75, 'rgba(245, 185, 66, 0.10)');
+    grad.addColorStop(1, 'rgba(245, 185, 66, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(245, 185, 66, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - 2, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
   function render(now: number) {
+    const epochNow = Date.now();
     ctx.fillStyle = '#091310';
     ctx.fillRect(0, 0, viewW, viewH);
 
@@ -505,12 +637,9 @@ export function createOfficeEngine(
     ctx.translate(Math.round(-camX), Math.round(-camY));
     ctx.imageSmoothingEnabled = false;
 
-    // 1. Pre-rendered floor + walls + flat objects
-    if (floorBuffer) {
-      ctx.drawImage(floorBuffer, 0, 0);
-    }
+    if (floorBuffer) ctx.drawImage(floorBuffer, 0, 0);
 
-    // 2. Zone overlays
+    // Zone overlays
     for (const z of map.zones) {
       const zx = z.rect.x * TILE_SIZE;
       const zy = z.rect.y * TILE_SIZE;
@@ -519,7 +648,7 @@ export function createOfficeEngine(
 
       if (z.kind === 'private') {
         const isLocked = lockedZones.has(z.id);
-        ctx.fillStyle = isLocked ? 'rgba(251, 113, 133, 0.08)' : 'rgba(79, 209, 232, 0.07)';
+        ctx.fillStyle = isLocked ? 'rgba(251, 113, 133, 0.09)' : 'rgba(79, 209, 232, 0.07)';
         ctx.fillRect(zx, zy, zw, zh);
         ctx.save();
         ctx.strokeStyle = isLocked ? '#fb7185' : '#4fd1e8';
@@ -528,7 +657,7 @@ export function createOfficeEngine(
         ctx.strokeRect(zx + 1, zy + 1, zw - 2, zh - 2);
         ctx.restore();
 
-        ctx.fillStyle = isLocked ? 'rgba(251, 113, 133, 0.85)' : 'rgba(186, 238, 250, 0.78)';
+        ctx.fillStyle = isLocked ? 'rgba(251, 113, 133, 0.9)' : 'rgba(186, 238, 250, 0.78)';
         ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
         ctx.fillText(z.name.toUpperCase() + (isLocked ? ' • TERKUNCI' : ''), zx + 8, zy + 13);
       } else if (z.kind === 'focus') {
@@ -541,7 +670,6 @@ export function createOfficeEngine(
         ctx.font = '600 8px "Plus Jakarta Sans", sans-serif';
         ctx.fillText(z.name.toUpperCase(), zx + 6, zy + 11);
       } else if (z.kind === 'lounge') {
-        // Cozy radial warm ambient pool
         const grad = ctx.createRadialGradient(
           zx + zw * 0.45,
           zy + zh * 0.55,
@@ -573,7 +701,6 @@ export function createOfficeEngine(
       }
     }
 
-    // 3. Click-to-move destination marker
     if (pathMarker) {
       const pulse = 0.5 + 0.5 * Math.sin(now * 0.015);
       ctx.strokeStyle = `rgba(245, 185, 66, ${0.45 + pulse * 0.45})`;
@@ -586,7 +713,7 @@ export function createOfficeEngine(
       );
     }
 
-    // 4. Proximity audio connection lines (golden dashed — ready for Phase 3 LiveKit)
+    // Golden dashed proximity lines (Phase 3 LiveKit hook)
     for (const r of remotes.values()) {
       if (!r.connectedAudio) continue;
       ctx.save();
@@ -600,34 +727,17 @@ export function createOfficeEngine(
       ctx.restore();
     }
 
-    // 5. Co-Focus Pomodoro animated amber aura ring beneath local avatar
+    // Co-Focus aura rings (local + remote peers!)
     if (focusActive) {
-      const pulse = Math.sin(now * 0.004) * 3;
-      const radius = 38 + pulse;
-      const grad = ctx.createRadialGradient(
-        px * TILE_SIZE,
-        py * TILE_SIZE,
-        6,
-        px * TILE_SIZE,
-        py * TILE_SIZE,
-        radius,
-      );
-      grad.addColorStop(0, 'rgba(245, 185, 66, 0.22)');
-      grad.addColorStop(0.75, 'rgba(245, 185, 66, 0.10)');
-      grad.addColorStop(1, 'rgba(245, 185, 66, 0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.arc(px * TILE_SIZE, py * TILE_SIZE, radius, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = 'rgba(245, 185, 66, 0.85)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.arc(px * TILE_SIZE, py * TILE_SIZE, radius - 2, 0, Math.PI * 2);
-      ctx.stroke();
+      drawFocusAuraRing(px * TILE_SIZE, py * TILE_SIZE, now);
+    }
+    for (const r of remotes.values()) {
+      if (r.focusEndsAt && r.focusEndsAt > epochNow) {
+        drawFocusAuraRing(r.x * TILE_SIZE, r.y * TILE_SIZE, now);
+      }
     }
 
-    // 6. Y-sorted drawables (objects + avatars)
+    // Y-sorted objects & avatars
     interface Drawable {
       sortY: number;
       draw: () => void;
@@ -653,7 +763,6 @@ export function createOfficeEngine(
       });
     }
 
-    // Local avatar
     const localFrame = Math.floor(walkCycle) % 4;
     drawables.push({
       sortY: py * TILE_SIZE + 8,
@@ -680,8 +789,12 @@ export function createOfficeEngine(
       },
     });
 
-    // Remote avatars
     for (const r of remotes.values()) {
+      const rFrame = Math.floor(r.walkCycle ?? 0) % 4;
+      const rFocusSec =
+        r.focusEndsAt && r.focusEndsAt > epochNow
+          ? Math.ceil((r.focusEndsAt - epochNow) / 1000)
+          : null;
       drawables.push({
         sortY: r.y * TILE_SIZE + 8,
         draw: () => {
@@ -691,7 +804,7 @@ export function createOfficeEngine(
             r.x * TILE_SIZE - 16,
             r.y * TILE_SIZE - 22,
             r.facing,
-            0,
+            rFrame,
             r.sitting,
             1,
           );
@@ -702,8 +815,18 @@ export function createOfficeEngine(
             r.name,
             r.status,
             r.customStatus,
-            r.focusRemainingSec ?? null,
+            rFocusSec,
           );
+          if (r.emote) {
+            drawPixelEmoteBubble(
+              ctx,
+              r.x * TILE_SIZE,
+              r.y * TILE_SIZE - 36 - Math.sin(now * 0.01) * 3,
+              r.emote.kind,
+            );
+          } else if (r.bubble) {
+            drawSpeechBubble(ctx, r.x * TILE_SIZE, r.y * TILE_SIZE - 34, r.bubble.text);
+          }
         },
       });
     }
@@ -711,15 +834,20 @@ export function createOfficeEngine(
     drawables.sort((a, b) => a.sortY - b.sortY);
     for (const d of drawables) d.draw();
 
-    // 7. Diegetic Emote / Speech Bubble above local avatar
+    // Local emote / speech bubble
     if (activeEmote) {
-      const floatY = py * TILE_SIZE - 36 - Math.sin(now * 0.01) * 3;
-      drawPixelEmoteBubble(ctx, px * TILE_SIZE, floatY, activeEmote.kind);
-    } else if (activeBubble) {
-      drawSpeechBubble(ctx, px * TILE_SIZE, py * TILE_SIZE - 34, activeBubble.text);
+      drawPixelEmoteBubble(
+        ctx,
+        px * TILE_SIZE,
+        py * TILE_SIZE - 36 - Math.sin(now * 0.01) * 3,
+        activeEmote.kind,
+      );
+    }
+    if (activeBubble) {
+      const offsetY = activeEmote ? -62 : -34;
+      drawSpeechBubble(ctx, px * TILE_SIZE, py * TILE_SIZE + offsetY, activeBubble.text);
     }
 
-    // 8. Pixel confetti particles
     for (const p of confetti) {
       ctx.globalAlpha = Math.max(0, 1 - p.life / p.maxLife);
       ctx.fillStyle = p.color;
@@ -727,7 +855,7 @@ export function createOfficeEngine(
     }
     ctx.globalAlpha = 1;
 
-    // 9. Living Lighting Pass — soft sunlit diagonal beams from top windows + time-of-day warmth
+    // Living Lighting pass
     const hour = new Date().getHours();
     const beamAlpha = hour >= 6 && hour <= 17 ? 0.12 : 0.05;
     for (let x = 0; x < map.width; x++) {
@@ -747,7 +875,6 @@ export function createOfficeEngine(
       ctx.fill();
     }
 
-    // Subtle warm night/evening tint after 18:00
     if (hour >= 18 || hour < 6) {
       ctx.fillStyle = 'rgba(10, 20, 32, 0.14)';
       ctx.fillRect(0, 0, map.width * TILE_SIZE, map.height * TILE_SIZE);
@@ -854,7 +981,6 @@ export function createOfficeEngine(
     c.lineWidth = 1.5;
     c.stroke();
 
-    // Crisp pixel icons (no emoji font)
     if (kind === 'wave') {
       c.fillStyle = '#f5c28b';
       c.fillRect(x0 + 10, y0 + 6, 8, 10);
@@ -876,7 +1002,6 @@ export function createOfficeEngine(
       c.fillStyle = '#fef08a';
       c.fillRect(x0 + 12, y0 + 10, 4, 4);
     } else {
-      // celebrate star burst
       c.fillStyle = '#fb7185';
       c.fillRect(x0 + 9, y0 + 12, 10, 7);
       c.fillStyle = '#f5b942';
@@ -888,7 +1013,6 @@ export function createOfficeEngine(
     }
   }
 
-  // Lifecycle
   rebuildStaticBuffers();
   spawnAtDefault();
   resize();
@@ -937,6 +1061,16 @@ export function createOfficeEngine(
       if (locked) lockedZones.add(zoneId);
       else lockedZones.delete(zoneId);
     },
+    setLockedZones(lockedMap) {
+      lockedZones.clear();
+      for (const [id, val] of Object.entries(lockedMap)) {
+        if (val) lockedZones.add(id);
+      }
+    },
+    setAllowedLockedZones(zoneIds) {
+      allowedLockedZones.clear();
+      for (const id of zoneIds) allowedLockedZones.add(id);
+    },
     showEmote(kind) {
       activeEmote = { kind, until: performance.now() + 2600 };
       if (kind === 'celebrate') {
@@ -946,7 +1080,25 @@ export function createOfficeEngine(
     showBubble(text, durationMs = 4000) {
       activeBubble = { text, until: performance.now() + durationMs };
     },
+    showRemoteEmote(id, kind) {
+      const r = remotes.get(id);
+      if (!r) return;
+      r.emote = { kind, until: performance.now() + 2600 };
+      if (kind === 'celebrate') {
+        spawnConfetti(r.x * TILE_SIZE, r.y * TILE_SIZE - 16, 36);
+      }
+    },
+    showRemoteBubble(id, text, durationMs = 4000) {
+      const r = remotes.get(id);
+      if (!r) return;
+      r.bubble = { text, until: performance.now() + durationMs };
+    },
     walkToTile(tx, ty) {
+      const blockedZone = lockedZoneBlockingTile(tx, ty);
+      if (blockedZone) {
+        callbacks.onLockedZoneBump?.(blockedZone);
+        return false;
+      }
       const path = findPath(
         map.width,
         map.height,
@@ -957,7 +1109,11 @@ export function createOfficeEngine(
       if (path.length === 0) return false;
       sitting = false;
       activePath = path;
-      pathMarker = { x: path[path.length - 1].x, y: path[path.length - 1].y, until: performance.now() + 1000 };
+      pathMarker = {
+        x: path[path.length - 1].x,
+        y: path[path.length - 1].y,
+        until: performance.now() + 1000,
+      };
       return true;
     },
     walkToZone(zoneId) {
@@ -974,13 +1130,21 @@ export function createOfficeEngine(
     getZoom() {
       return zoom;
     },
+    getLocalPos() {
+      return { x: px, y: py, facing, sitting, zoneId: currentPrimaryZoneId };
+    },
     getLocalScreenPos() {
       return worldToScreen(px * TILE_SIZE, py * TILE_SIZE);
     },
     upsertRemote(remote) {
       const prev = remotes.get(remote.id);
       if (!prev) {
-        remotes.set(remote.id, { ...remote, targetX: remote.x, targetY: remote.y });
+        remotes.set(remote.id, {
+          ...remote,
+          targetX: remote.x,
+          targetY: remote.y,
+          walkCycle: 0,
+        });
       } else {
         remotes.set(remote.id, {
           ...prev,
@@ -989,11 +1153,16 @@ export function createOfficeEngine(
           y: prev.y,
           targetX: remote.x,
           targetY: remote.y,
+          emote: prev.emote,
+          bubble: prev.bubble,
         });
       }
     },
     removeRemote(id) {
       remotes.delete(id);
+    },
+    clearRemotes() {
+      remotes.clear();
     },
     destroy() {
       destroyed = true;
