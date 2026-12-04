@@ -6,15 +6,22 @@ import {
   type AvatarAppearance,
   type ChatScope,
   type FloorDTO,
+  type MapData,
   type MapZone,
   type PeerState,
   type PresenceStatus,
   type Role,
 } from '@playworks/shared';
+import { drawMapPreview, type PreviewDot } from '../../engine/preview';
 import type { EmoteKind } from '../../engine/world';
 import {
+  IconBell,
   IconBoard,
+  IconCelebrate,
   IconChat,
+  IconCoffee,
+  IconCompass,
+  IconFollow,
   IconHeadphones,
   IconHelp,
   IconLock,
@@ -26,9 +33,11 @@ import {
   IconSmile,
   IconSparkle,
   IconTimer,
+  IconTrophy,
   IconUnlock,
   IconUsers,
   IconVideo,
+  IconWave,
 } from '../ui/Icons';
 import { PixelAvatarBadge } from '../ui/Primitives';
 import { useRoomStore } from '../../pages/room/roomStore';
@@ -44,6 +53,7 @@ export function OfficeHud({
   workspaceName,
   floors,
   zones,
+  mapData,
   localUser,
   role,
   avatarScreenPos,
@@ -56,14 +66,14 @@ export function OfficeHud({
   onToggleLofi,
   onWalkToZone,
   onWalkToPeer,
+  onToggleFollowPeer,
+  onRingPeer,
   onTriggerEmote,
   onToggleFocus,
   onJoinCoFocus,
   onSetCustomStatus,
   onSetStatus,
   onSendChat,
-  onRingPeer,
-  onToggleFollowPeer,
   onKnockZone,
   onRespondKnock,
   onAcceptRing,
@@ -76,6 +86,7 @@ export function OfficeHud({
   workspaceName: string;
   floors: FloorDTO[];
   zones: MapZone[];
+  mapData?: MapData;
   localUser: { name: string; avatar: AvatarAppearance };
   role: Role;
   avatarScreenPos: { x: number; y: number };
@@ -145,7 +156,9 @@ export function OfficeHud({
   const [statusDraft, setStatusDraft] = useState(customStatus);
   const [peerSearch, setPeerSearch] = useState('');
   const [chatDraft, setChatDraft] = useState('');
+  const [minimapOpen, setMinimapOpen] = useState(false);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const minimapRef = useRef<HTMLCanvasElement | null>(null);
 
   const inLockablePrivate = Boolean(activeZone?.kind === 'private' && activeZone.lockable);
   const isZoneLocked = activeZone ? Boolean(lockedZones[activeZone.id]) : false;
@@ -183,6 +196,21 @@ export function OfficeHud({
     }
   }, [chatMessages, chatOpen, chatScope, dmTargetId]);
 
+  // Update live minimap canvas when open
+  useEffect(() => {
+    if (!minimapOpen || !mapData || !minimapRef.current) return;
+    const dots: PreviewDot[] = [];
+    for (const p of remotePeers) {
+      if (p.floorIndex !== floorIndex) continue;
+      dots.push({ x: p.x, y: p.y, color: '#34d399' });
+    }
+    const self = selfActorId ? peers[selfActorId] : null;
+    if (self) {
+      dots.push({ x: self.x, y: self.y, color: '#f5b942' });
+    }
+    drawMapPreview(minimapRef.current, mapData, dots);
+  }, [minimapOpen, mapData, remotePeers, peers, selfActorId, floorIndex]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -211,6 +239,9 @@ export function OfficeHud({
       } else if (e.key.toLowerCase() === 'f') {
         e.preventDefault();
         onToggleFocus();
+      } else if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        setMinimapOpen((v) => !v);
       } else if (e.key === '?') {
         setHelpOpen(!helpOpen);
       }
@@ -251,11 +282,17 @@ export function OfficeHud({
 
   const dmTargetPeer = dmTargetId ? peers[dmTargetId] : null;
 
-  const emotes: Array<{ kind: EmoteKind; label: string; angle: number; badge: string }> = [
-    { kind: 'wave', label: 'Lambaikan', angle: -90, badge: 'Hai' },
-    { kind: 'coffee', label: 'Ngopi', angle: 0, badge: 'Kopi' },
-    { kind: 'sparkle', label: 'Keren', angle: 90, badge: 'Sip' },
-    { kind: 'celebrate', label: 'Selebrasi', angle: 180, badge: 'Yay!' },
+  const emotes: Array<{
+    kind: EmoteKind;
+    label: string;
+    angle: number;
+    accent: string;
+    icon: React.ReactNode;
+  }> = [
+    { kind: 'wave', label: 'Sapa', angle: -90, accent: 'text-gold-300', icon: <IconWave size={18} /> },
+    { kind: 'coffee', label: 'Ngopi', angle: 0, accent: 'text-gold-300', icon: <IconCoffee size={18} /> },
+    { kind: 'sparkle', label: 'Keren', angle: 90, accent: 'text-mint-400', icon: <IconSparkle size={18} /> },
+    { kind: 'celebrate', label: 'Pesta', angle: 180, accent: 'text-rose-400', icon: <IconCelebrate size={18} /> },
   ];
 
   function handleSubmitChat(e: React.FormEvent) {
@@ -263,7 +300,7 @@ export function OfficeHud({
     const text = chatDraft.trim();
     if (!text) return;
     if (chatScope === 'dm' && !dmTargetId) {
-      pushToast('Pilih rekan di panel Warga (klik DM) terlebih dahulu.', 'gold');
+      pushToast('Pilih rekan di panel Warga (klik tombol DM) terlebih dahulu.', 'gold');
       return;
     }
     onSendChat(chatScope, text, chatScope === 'dm' ? dmTargetId ?? undefined : undefined);
@@ -273,12 +310,12 @@ export function OfficeHud({
   return (
     <div className="pointer-events-none fixed inset-0 z-20 select-none">
       {/* TOP-LEFT SLIM FLOATING PILL */}
-      <div className="pointer-events-auto fixed left-4 top-4 flex flex-wrap items-center gap-1.5 island px-2.5 py-1.5 text-xs">
+      <div className="pointer-events-auto fixed left-4 top-4 flex flex-wrap items-center gap-1.5 island px-2 py-1.5 text-xs">
         <select
           aria-label="Pilih Lantai"
           value={floorIndex}
           onChange={(e) => onSelectFloor(Number(e.target.value))}
-          className="h-8 rounded-lg bg-ink-800 px-2.5 font-semibold text-fog-50 border border-line focus:border-gold-400 focus:outline-none"
+          className="h-8 rounded-xl border border-white/8 bg-ink-950/60 px-2.5 text-xs font-semibold text-fog-50 focus:border-gold-400 focus:outline-none"
         >
           {floors.map((f) => (
             <option key={f.id} value={f.floorIndex}>
@@ -288,21 +325,21 @@ export function OfficeHud({
         </select>
 
         <div
-          className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium ${
+          className={`flex h-8 items-center gap-2 rounded-xl border px-3 font-semibold ${
             activeZone?.kind === 'private'
-              ? 'border-cyan-400/40 bg-cyan-400/10 text-cyan-400'
+              ? 'border-cyan-400/35 bg-cyan-400/12 text-cyan-400'
               : activeZone?.kind === 'focus'
-                ? 'border-gold-400/40 bg-gold-400/10 text-gold-300'
-                : 'border-line bg-ink-800/80 text-fog-200'
+                ? 'border-gold-400/35 bg-gold-400/12 text-gold-300'
+                : 'border-white/8 bg-white/4 text-fog-200'
           }`}
         >
           <span
             className={`h-2 w-2 rounded-full ${
               activeZone?.kind === 'private'
-                ? 'bg-cyan-400'
+                ? 'bg-cyan-400 shadow-[0_0_8px_#4fd1e8]'
                 : activeZone?.kind === 'focus'
-                  ? 'bg-gold-400'
-                  : 'bg-mint-400'
+                  ? 'bg-gold-400 shadow-[0_0_8px_#f5b942]'
+                  : 'bg-mint-400 shadow-[0_0_8px_#34d399]'
             }`}
           />
           <span>{activeZone?.name ?? workspaceName}</span>
@@ -313,10 +350,10 @@ export function OfficeHud({
             type="button"
             onClick={() => onToggleLock(activeZone.id)}
             aria-label={isZoneLocked ? 'Buka kunci ruangan' : 'Kunci ruangan'}
-            className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition-colors ${
+            className={`flex h-8 items-center gap-1.5 rounded-xl border px-2.5 font-semibold transition-all ${
               isZoneLocked
-                ? 'border-rose-400/50 bg-rose-400/15 text-rose-400'
-                : 'border-line bg-ink-800 text-fog-200 hover:bg-ink-700'
+                ? 'border-rose-400/45 bg-rose-400/15 text-rose-400'
+                : 'border-white/8 bg-white/4 text-fog-200 hover:bg-white/10'
             }`}
           >
             {isZoneLocked ? <IconLock size={14} /> : <IconUnlock size={14} />}
@@ -328,10 +365,10 @@ export function OfficeHud({
           type="button"
           onClick={onToggleLofi}
           aria-label="Toggle suara ambient Lo-Fi"
-          className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 font-medium transition-colors ${
+          className={`flex h-8 items-center gap-1.5 rounded-xl border px-2.5 font-semibold transition-all ${
             lofiEnabled
-              ? 'border-mint-400/50 bg-mint-400/15 text-mint-400'
-              : 'border-line bg-ink-800/70 text-fog-400 hover:text-fog-200'
+              ? 'border-mint-400/45 bg-mint-400/15 text-mint-400 shadow-[0_0_16px_-6px_rgba(52,211,153,0.6)]'
+              : 'border-white/8 bg-white/4 text-fog-400 hover:text-fog-200'
           }`}
         >
           <IconHeadphones size={14} />
@@ -339,8 +376,11 @@ export function OfficeHud({
         </button>
 
         {collectedIds.length > 0 && (
-          <div className="flex h-8 items-center gap-1 rounded-lg border border-gold-400/35 bg-gold-400/10 px-2.5 font-semibold text-gold-300">
-            <IconSparkle size={13} />
+          <div
+            title="Koleksi Harta Karun Kantor"
+            className="flex h-8 items-center gap-1.5 rounded-xl border border-gold-400/35 bg-gold-400/12 px-2.5 font-pixel text-[10px] text-gold-300"
+          >
+            <IconTrophy size={13} />
             <span>{collectedIds.length}/4</span>
           </div>
         )}
@@ -352,37 +392,39 @@ export function OfficeHud({
           type="button"
           onClick={() => setPaletteOpen(true)}
           aria-label="Buka pencarian cepat Command Palette"
-          className="island flex h-11 items-center gap-3 px-4 text-xs text-fog-200 hover:border-gold-400/50 transition-colors"
+          className={`island flex h-11 items-center gap-3 px-4 text-xs text-fog-200 transition-all hover:border-gold-400/40 ${
+            focusRemainingSec > 0 ? 'glow-gold' : ''
+          }`}
         >
           {focusRemainingSec > 0 ? (
             <span className="flex items-center gap-1.5 font-semibold text-gold-300">
-              <IconTimer size={15} />
-              <span>Focus Pod {formatClock(focusRemainingSec)}</span>
-              <span className="text-fog-500">•</span>
+              <span className="h-2 w-2 rounded-full bg-gold-400 animate-pulse-soft" />
+              <IconTimer size={14} />
+              <span className="font-mono">{formatClock(focusRemainingSec)}</span>
+              <span className="text-fog-500">·</span>
             </span>
           ) : null}
           {followingActorId && peers[followingActorId] ? (
             <span className="font-semibold text-mint-400">
-              Mengikuti {peers[followingActorId].name} •
+              Mengikuti {peers[followingActorId].name} ·
             </span>
           ) : null}
           <IconSearch size={14} className="text-fog-400" />
-          <span className="hidden sm:inline text-fog-400">Cari rekan atau ruangan...</span>
-          <kbd className="rounded-md border border-line bg-ink-900 px-1.5 py-0.5 font-mono text-[10px] text-fog-400">
-            ⌘K
-          </kbd>
+          <span className="hidden sm:inline text-fog-400">Cari rekan atau zona...</span>
+          <kbd className="kbd">⌘K</kbd>
         </button>
 
         {/* INCOMING RING BANNER */}
         {incomingRing && (
-          <div className="island flex items-center gap-3 border-gold-400/60 px-4 py-2.5 text-xs">
+          <div className="island glow-gold flex items-center gap-3 px-4 py-2.5 text-xs animate-fade-up">
+            <IconBell size={14} className="text-gold-300" />
             <span className="font-semibold text-gold-300">
               {incomingRing.fromName} memanggil Anda ke {incomingRing.zoneName}
             </span>
             <button
               type="button"
               onClick={onAcceptRing}
-              className="rounded-lg bg-gold-400 px-2.5 py-1 font-bold text-ink-950 hover:bg-gold-300"
+              className="btn-gold h-7 px-2.5 text-[11px]"
             >
               Hampiri
             </button>
@@ -396,9 +438,9 @@ export function OfficeHud({
           </div>
         )}
 
-        {/* LOCKED ROOM BUMP PROMPT (KETUK PINTU) */}
+        {/* LOCKED ROOM BUMP PROMPT */}
         {bumpedLockedZone && (
-          <div className="island flex items-center gap-3 border-rose-400/60 px-4 py-2.5 text-xs">
+          <div className="island flex items-center gap-3 border-rose-400/50 px-4 py-2.5 text-xs animate-fade-up">
             <IconLock size={14} className="text-rose-400" />
             <span className="text-fog-50">
               <strong>{bumpedLockedZone.name}</strong> sedang terkunci.
@@ -406,7 +448,7 @@ export function OfficeHud({
             <button
               type="button"
               onClick={() => onKnockZone(bumpedLockedZone)}
-              className="rounded-lg bg-gold-400 px-2.5 py-1 font-bold text-ink-950 hover:bg-gold-300"
+              className="btn-gold h-7 px-2.5 text-[11px]"
             >
               Ketuk Pintu
             </button>
@@ -420,11 +462,11 @@ export function OfficeHud({
           </div>
         )}
 
-        {/* INCOMING KNOCK REQUESTS (FOR ROOM OCCUPANTS) */}
+        {/* INCOMING KNOCK REQUESTS */}
         {incomingKnocks.map((k) => (
           <div
             key={k.knockId}
-            className="island flex items-center gap-3 border-cyan-400/50 px-4 py-2.5 text-xs"
+            className="island flex items-center gap-3 border-cyan-400/45 px-4 py-2.5 text-xs animate-fade-up"
           >
             <span className="text-fog-50">
               <strong>{k.fromName}</strong> mengetuk pintu ruangan.
@@ -432,14 +474,14 @@ export function OfficeHud({
             <button
               type="button"
               onClick={() => onRespondKnock(k.knockId, true)}
-              className="rounded-lg bg-mint-500 px-2.5 py-1 font-bold text-ink-950 hover:bg-mint-400"
+              className="rounded-lg bg-mint-500 px-2.5 py-1 text-[11px] font-bold text-ink-950 hover:bg-mint-400"
             >
               Izinkan
             </button>
             <button
               type="button"
               onClick={() => onRespondKnock(k.knockId, false)}
-              className="rounded-lg border border-line bg-ink-800 px-2.5 py-1 font-semibold text-fog-200 hover:bg-ink-700"
+              className="btn-ghost h-7 px-2.5 text-[11px]"
             >
               Tolak
             </button>
@@ -452,16 +494,34 @@ export function OfficeHud({
         {canDashboard && (
           <Link
             to={`/dashboard/${workspaceSlug}`}
-            className="flex h-8 items-center rounded-lg border border-line bg-ink-800 px-2.5 text-xs font-semibold text-fog-200 hover:border-gold-400/50 hover:text-gold-300"
+            className="flex h-8 items-center rounded-xl border border-white/8 bg-white/4 px-3 text-xs font-semibold text-fog-200 transition-colors hover:border-gold-400/40 hover:text-gold-300"
           >
             Dashboard
           </Link>
+        )}
+        {mapData && (
+          <button
+            type="button"
+            onClick={() => setMinimapOpen((v) => !v)}
+            aria-label="Tampilkan atau sembunyikan Minimap (M)"
+            title="Minimap (M)"
+            className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
+              minimapOpen
+                ? 'bg-mint-400/20 text-mint-400 border border-mint-400/40'
+                : 'text-fog-400 hover:bg-white/8 hover:text-fog-50'
+            }`}
+          >
+            <IconCompass size={16} />
+          </button>
         )}
         <button
           type="button"
           onClick={() => setHelpOpen(!helpOpen)}
           aria-label="Pintasan keyboard"
-          className="flex h-8 w-8 items-center justify-center rounded-lg text-fog-400 hover:bg-ink-700 hover:text-fog-50"
+          title="Pintasan (?)"
+          className={`flex h-8 w-8 items-center justify-center rounded-xl transition-colors ${
+            helpOpen ? 'bg-white/10 text-fog-50' : 'text-fog-400 hover:bg-white/8 hover:text-fog-50'
+          }`}
         >
           <IconHelp size={16} />
         </button>
@@ -469,10 +529,10 @@ export function OfficeHud({
           type="button"
           onClick={() => setDrawerOpen(!drawerOpen)}
           aria-label="Buka atau tutup daftar warga"
-          className={`flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-bold transition-colors ${
+          className={`flex h-8 items-center gap-1.5 rounded-xl px-3 text-xs font-bold transition-all ${
             drawerOpen
-              ? 'bg-gold-400 text-ink-950'
-              : 'bg-ink-800 text-fog-200 border border-line hover:bg-ink-700'
+              ? 'bg-gradient-to-b from-gold-300 to-gold-400 text-ink-950 shadow-sm'
+              : 'border border-white/8 bg-white/4 text-fog-200 hover:bg-white/10'
           }`}
         >
           <IconUsers size={14} />
@@ -480,41 +540,77 @@ export function OfficeHud({
         </button>
       </div>
 
+      {/* LIVE MINIMAP POPOVER */}
+      {minimapOpen && mapData && (
+        <div
+          aria-label="Peta Mini Kantor"
+          style={{ right: drawerOpen ? '20rem' : '1rem' }}
+          className="pointer-events-auto fixed bottom-22 z-20 island w-56 overflow-hidden p-2 animate-fade-up"
+        >
+          <div className="mb-1.5 flex items-center justify-between px-1 text-[10px]">
+            <span className="font-bold uppercase tracking-wider text-fog-400">
+              Minimap • Lt. {floorIndex + 1}
+            </span>
+            <span className="flex items-center gap-2 text-fog-400">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-gold-400" />
+                Kamu
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-mint-400" />
+                Tim
+              </span>
+            </span>
+          </div>
+          <canvas
+            ref={minimapRef}
+            width={440}
+            height={280}
+            className="pixelated block w-full aspect-[44/28] rounded-lg border border-white/8"
+          />
+        </div>
+      )}
+
       {/* COLLAPSIBLE RIGHT DRAWER ("Warga") */}
       {drawerOpen && (
         <aside
           aria-label="Warga terhubung"
-          className="pointer-events-auto fixed right-4 top-16 bottom-24 flex w-72 flex-col island overflow-hidden"
+          className="pointer-events-auto fixed right-4 top-16 bottom-22 flex w-72 flex-col island overflow-hidden"
         >
-          <div className="flex items-center justify-between border-b border-line-soft px-3.5 py-2.5">
+          <div className="flex items-center justify-between border-b border-white/6 px-3.5 py-2.5">
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-fog-50">Warga • {totalOnline}</span>
+              <span className="text-xs font-bold text-fog-50">Warga Terhubung</span>
+              <span className="rounded-full bg-mint-400/15 px-2 py-0.5 text-[10px] font-bold text-mint-400">
+                {totalOnline}
+              </span>
               <span
                 title={wsConnected ? 'Tersinkron langsung' : 'Menyambung ulang...'}
-                className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-mint-400' : 'bg-gold-400 animate-pulse'}`}
+                className={`h-2 w-2 rounded-full ${
+                  wsConnected ? 'bg-mint-400 animate-pulse-soft' : 'bg-gold-400 animate-pulse'
+                }`}
               />
             </div>
             <button
               type="button"
               onClick={() => setDrawerOpen(false)}
-              className="text-[11px] text-fog-400 hover:text-fog-50"
+              className="rounded-lg px-2 py-0.5 text-[11px] text-fog-400 hover:bg-white/6 hover:text-fog-50"
             >
               Tutup
             </button>
           </div>
 
           {/* Local status + search */}
-          <div className="border-b border-line-soft p-3 space-y-2">
+          <div className="border-b border-white/6 p-3 space-y-2">
             <select
               aria-label="Status kehadiran"
               value={status}
               onChange={(e) => onSetStatus(e.target.value as PresenceStatus)}
               className="input h-8 text-xs"
             >
-              <option value="available">Available</option>
+              <option value="available">Tersedia (Available)</option>
               <option value="focus">Fokus (Quiet)</option>
-              <option value="busy">Sibuk</option>
-              <option value="away">Away</option>
+              <option value="busy">Sibuk (Do Not Disturb)</option>
+              <option value="away">Sedang Pergi (Away)</option>
             </select>
             <form
               onSubmit={(e) => {
@@ -530,10 +626,7 @@ export function OfficeHud({
                 maxLength={28}
                 className="input h-8 text-xs"
               />
-              <button
-                type="submit"
-                className="rounded-lg bg-ink-700 px-2.5 text-xs font-semibold text-fog-200 hover:bg-ink-600"
-              >
+              <button type="submit" className="btn-ghost h-8 px-2.5 text-xs">
                 Set
               </button>
             </form>
@@ -548,13 +641,13 @@ export function OfficeHud({
           </div>
 
           <div className="flex-1 overflow-y-auto p-2.5 space-y-3">
-            {/* Di Zonamu (self + peers in same zone) */}
+            {/* Di Zonamu */}
             <div>
-              <div className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-fog-500">
+              <div className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-fog-500">
                 Di Zonamu
               </div>
               <div className="space-y-1.5">
-                <div className="flex items-center gap-2.5 rounded-xl border border-line-soft bg-ink-800/75 p-2">
+                <div className="flex items-center gap-2.5 rounded-xl border border-gold-400/20 bg-gold-400/6 p-2">
                   <PixelAvatarBadge appearance={localUser.avatar} size={34} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-xs font-semibold text-fog-50">
@@ -590,7 +683,7 @@ export function OfficeHud({
 
             {peersFocused.length > 0 && (
               <div>
-                <div className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-gold-400">
+                <div className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-gold-400">
                   Sedang Co-Focus
                 </div>
                 <div className="space-y-1.5">
@@ -616,7 +709,7 @@ export function OfficeHud({
 
             {peersOther.length > 0 && (
               <div>
-                <div className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-fog-500">
+                <div className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-fog-500">
                   Rekan Lainnya
                 </div>
                 <div className="space-y-1.5">
@@ -636,32 +729,32 @@ export function OfficeHud({
             )}
 
             {remotePeers.length === 0 && (
-              <div className="rounded-xl border border-dashed border-line-soft p-3 text-center text-[11px] text-fog-400">
-                Bagikan link <span className="font-mono text-fog-200">/room/{workspaceSlug}</span> agar
-                rekan bergabung real-time!
+              <div className="rounded-xl border border-dashed border-white/10 bg-ink-950/35 p-3.5 text-center text-[11px] leading-relaxed text-fog-400">
+                Bagikan link <span className="font-mono text-gold-300">/room/{workspaceSlug}</span>{' '}
+                agar rekan bergabung real-time!
               </div>
             )}
           </div>
         </aside>
       )}
 
-      {/* FLOATING CHAT PANEL (Global / Zona / DM) */}
+      {/* FLOATING CHAT PANEL */}
       {chatOpen && (
         <section
           aria-label="Obrolan kantor"
-          className="pointer-events-auto fixed bottom-22 left-4 flex h-84 w-80 flex-col island overflow-hidden"
+          className="pointer-events-auto fixed bottom-22 left-4 flex h-84 w-80 flex-col island overflow-hidden animate-fade-up"
         >
-          <div className="flex items-center justify-between border-b border-line-soft px-3 py-2">
-            <div className="flex gap-1 text-[11px] font-semibold">
+          <div className="flex items-center justify-between border-b border-white/6 px-3 py-2">
+            <div className="flex gap-1 rounded-xl bg-ink-950/60 p-0.5 text-[11px] font-semibold">
               {(['global', 'zone', 'dm'] as ChatScope[]).map((sc) => (
                 <button
                   key={sc}
                   type="button"
                   onClick={() => setChatScope(sc)}
-                  className={`rounded-lg px-2 py-1 capitalize transition-colors ${
+                  className={`rounded-lg px-2.5 py-1 capitalize transition-all ${
                     chatScope === sc
-                      ? 'bg-gold-400 text-ink-950'
-                      : 'text-fog-400 hover:bg-ink-800 hover:text-fog-50'
+                      ? 'bg-gold-400 text-ink-950 shadow-sm'
+                      : 'text-fog-400 hover:text-fog-50'
                   }`}
                 >
                   {sc === 'global' ? 'Kantor' : sc === 'zone' ? 'Zona' : 'DM'}
@@ -671,14 +764,14 @@ export function OfficeHud({
             <button
               type="button"
               onClick={() => setChatOpen(false)}
-              className="text-xs text-fog-400 hover:text-fog-50"
+              className="flex h-6 w-6 items-center justify-center rounded-lg text-xs text-fog-400 hover:bg-white/8 hover:text-fog-50"
             >
               ✕
             </button>
           </div>
 
           {chatScope === 'dm' && (
-            <div className="border-b border-line-soft bg-ink-900/70 px-3 py-1.5 text-[11px] text-fog-300">
+            <div className="border-b border-white/6 bg-ink-950/50 px-3 py-1.5 text-[11px] text-fog-300">
               {dmTargetPeer ? (
                 <span>
                   Pesan privat dengan <strong className="text-gold-300">{dmTargetPeer.name}</strong>
@@ -689,20 +782,20 @@ export function OfficeHud({
             </div>
           )}
 
-          <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-3 space-y-2 text-xs">
+          <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-3 space-y-2.5 text-xs">
             {visibleChatMessages.map((m) => {
               const mine = m.fromActorId === selfActorId;
               return (
                 <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
-                  <span className="mb-0.5 text-[10px] text-fog-400">
+                  <span className="mb-0.5 px-1 text-[10px] text-fog-400">
                     {mine ? 'Kamu' : m.fromName}
-                    {m.scope === 'zone' && m.zoneName ? ` • ${m.zoneName}` : ''}
+                    {m.scope === 'zone' && m.zoneName ? ` · ${m.zoneName}` : ''}
                   </span>
                   <div
-                    className={`max-w-[85%] rounded-xl px-2.5 py-1.5 ${
+                    className={`max-w-[85%] rounded-2xl px-3 py-2 leading-relaxed ${
                       mine
-                        ? 'bg-gold-400/20 text-fog-50 border border-gold-400/35'
-                        : 'bg-ink-800 text-fog-200 border border-line-soft'
+                        ? 'border border-gold-400/35 bg-gold-400/18 text-fog-50'
+                        : 'border border-white/8 bg-white/6 text-fog-200'
                     }`}
                   >
                     {m.text}
@@ -717,7 +810,7 @@ export function OfficeHud({
             )}
           </div>
 
-          <form onSubmit={handleSubmitChat} className="flex gap-1.5 border-t border-line-soft p-2">
+          <form onSubmit={handleSubmitChat} className="flex gap-1.5 border-t border-white/6 p-2">
             <input
               value={chatDraft}
               onChange={(e) => setChatDraft(e.target.value)}
@@ -770,7 +863,7 @@ export function OfficeHud({
           active={whiteboardOpen}
           onClick={onOpenWhiteboard}
         />
-        <div className="mx-1 h-7 w-px bg-line" />
+        <div className="mx-1.5 h-7 w-px bg-white/8" />
         <DockButton
           icon={<IconTimer size={17} />}
           label={focusRemainingSec > 0 ? formatClock(focusRemainingSec) : 'Fokus 25m'}
@@ -795,7 +888,7 @@ export function OfficeHud({
           <Link
             to={`/studio/${workspaceSlug}`}
             aria-label="Buka PlayWorks Studio Mapmaker"
-            className="flex min-w-13 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-[10px] font-semibold text-fog-200 hover:bg-ink-700/80 hover:text-gold-300 transition-colors"
+            className="flex min-w-13 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-[10px] font-semibold text-fog-200 transition-all hover:bg-white/8 hover:text-gold-300"
           >
             <IconMap size={17} />
             <span>Studio</span>
@@ -803,29 +896,31 @@ export function OfficeHud({
         )}
       </nav>
 
-      {/* IN-WORLD RADIAL EMOTE WHEEL */}
+      {/* IN-WORLD RADIAL EMOTE WHEEL WITH ILLUSTRATED ICONS */}
       {emoteWheelOpen && (
         <div
           style={{
-            left: Math.max(96, Math.min(window.innerWidth - 96, avatarScreenPos.x)),
-            top: Math.max(96, Math.min(window.innerHeight - 130, avatarScreenPos.y)),
+            left: Math.max(108, Math.min(window.innerWidth - 108, avatarScreenPos.x)),
+            top: Math.max(108, Math.min(window.innerHeight - 140, avatarScreenPos.y)),
           }}
           className="pointer-events-auto fixed -translate-x-1/2 -translate-y-1/2"
           role="menu"
           aria-label="Menu emote cepat"
         >
-          <div className="relative h-36 w-36 rounded-full border border-gold-400/35 bg-ink-900/75 backdrop-blur-md shadow-2xl">
+          <div className="relative h-40 w-40 rounded-full border border-gold-400/35 bg-ink-900/75 shadow-2xl backdrop-blur-xl">
+            <div className="pointer-events-none absolute inset-3 rounded-full border border-dashed border-white/10" />
             <button
               type="button"
               onClick={() => setEmoteWheelOpen(false)}
-              className="absolute left-1/2 top-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-line bg-ink-800 text-xs text-fog-400 hover:text-fog-50"
+              aria-label="Tutup menu emote"
+              className="absolute left-1/2 top-1/2 flex h-9 w-9 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-white/10 bg-ink-800 text-xs text-fog-400 transition-colors hover:bg-ink-700 hover:text-fog-50"
             >
               ✕
             </button>
             {emotes.map((em) => {
               const rad = (em.angle * Math.PI) / 180;
-              const rx = Math.cos(rad) * 46;
-              const ry = Math.sin(rad) * 46;
+              const rx = Math.cos(rad) * 52;
+              const ry = Math.sin(rad) * 52;
               return (
                 <button
                   key={em.kind}
@@ -836,9 +931,12 @@ export function OfficeHud({
                     setEmoteWheelOpen(false);
                   }}
                   style={{ transform: `translate(calc(-50% + ${rx}px), calc(-50% + ${ry}px))` }}
-                  className="absolute left-1/2 top-1/2 flex h-11 w-11 flex-col items-center justify-center rounded-full border border-line bg-ink-800/95 text-[10px] font-bold text-gold-300 shadow hover:scale-110 hover:border-gold-400 transition-transform"
+                  className={`group absolute left-1/2 top-1/2 flex h-12 w-12 flex-col items-center justify-center gap-0.5 rounded-full border border-white/12 bg-ink-850/95 shadow-lg transition-all hover:scale-110 hover:border-gold-400/70 ${em.accent}`}
                 >
-                  {em.badge}
+                  {em.icon}
+                  <span className="text-[8px] font-bold uppercase tracking-wide text-fog-200">
+                    {em.label}
+                  </span>
                 </button>
               );
             })}
@@ -846,17 +944,17 @@ export function OfficeHud({
         </div>
       )}
 
-      {/* COMMAND PALETTE (⌘K) — Zones + Live Peers */}
+      {/* COMMAND PALETTE (⌘K) */}
       {paletteOpen && (
         <div
-          className="pointer-events-auto fixed inset-0 z-40 flex items-start justify-center bg-black/55 pt-24 backdrop-blur-xs"
+          className="pointer-events-auto fixed inset-0 z-40 flex items-start justify-center bg-ink-950/65 pt-24 backdrop-blur-sm"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setPaletteOpen(false);
           }}
         >
-          <div className="island w-full max-w-md overflow-hidden p-3">
-            <div className="flex items-center gap-2 border-b border-line-soft pb-2.5">
-              <IconSearch size={16} className="text-fog-400" />
+          <div className="island w-full max-w-md overflow-hidden p-3 animate-fade-up">
+            <div className="flex items-center gap-2.5 border-b border-white/8 px-1 pb-2.5">
+              <IconSearch size={16} className="text-gold-400" />
               <input
                 autoFocus
                 value={paletteQuery}
@@ -864,11 +962,12 @@ export function OfficeHud({
                 placeholder="Berjalan ke rekan kerja atau ruangan..."
                 className="w-full bg-transparent text-sm text-fog-50 placeholder:text-fog-500 focus:outline-none"
               />
+              <kbd className="kbd">ESC</kbd>
             </div>
             <div className="mt-2 max-h-72 overflow-y-auto space-y-1">
               {palettePeers.length > 0 && (
                 <>
-                  <div className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-fog-500">
+                  <div className="px-2 pt-1 text-[10px] font-bold uppercase tracking-wider text-fog-500">
                     Rekan Online
                   </div>
                   {palettePeers.map((p) => (
@@ -880,15 +979,18 @@ export function OfficeHud({
                         setPaletteOpen(false);
                         setPaletteQuery('');
                       }}
-                      className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs hover:bg-ink-700/80"
+                      className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition-colors hover:bg-white/6"
                     >
-                      <span className="font-semibold text-fog-50">{p.name}</span>
-                      <span className="text-[10px] text-mint-400">Hampiri →</span>
+                      <span className="flex items-center gap-2 font-semibold text-fog-50">
+                        <StatusDot status={p.status} />
+                        {p.name}
+                      </span>
+                      <span className="text-[10px] font-semibold text-mint-400">Hampiri →</span>
                     </button>
                   ))}
                 </>
               )}
-              <div className="px-2 pt-1 text-[10px] font-semibold uppercase tracking-wider text-fog-500">
+              <div className="px-2 pt-1 text-[10px] font-bold uppercase tracking-wider text-fog-500">
                 Zona Kantor
               </div>
               {filteredZones.map((z) => (
@@ -900,12 +1002,10 @@ export function OfficeHud({
                     setPaletteOpen(false);
                     setPaletteQuery('');
                   }}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs hover:bg-ink-700/80"
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition-colors hover:bg-white/6"
                 >
                   <span className="font-semibold text-fog-50">{z.name}</span>
-                  <span className="rounded-md bg-ink-900 px-2 py-0.5 text-[10px] uppercase text-fog-400">
-                    {z.kind}
-                  </span>
+                  <span className="chip text-[10px] uppercase">{z.kind}</span>
                 </button>
               ))}
               {filteredZones.length === 0 && palettePeers.length === 0 && (
@@ -920,21 +1020,50 @@ export function OfficeHud({
 
       {/* HELP POPOVER (?) */}
       {helpOpen && (
-        <div className="pointer-events-auto fixed right-4 top-16 z-30 w-64 island p-4 text-xs space-y-2">
+        <div className="pointer-events-auto fixed right-4 top-16 z-30 w-68 island p-4 text-xs space-y-2.5 animate-fade-up">
           <div className="flex items-center justify-between font-bold text-fog-50">
             <span>Pintasan Keyboard</span>
-            <button type="button" onClick={() => setHelpOpen(false)} className="text-fog-400">
+            <button
+              type="button"
+              onClick={() => setHelpOpen(false)}
+              className="text-fog-400 hover:text-fog-50"
+            >
               ✕
             </button>
           </div>
-          <ul className="space-y-1.5 text-fog-200">
-            <li className="flex justify-between"><span>Jalan</span><kbd className="text-gold-300">WASD / Panah</kbd></li>
-            <li className="flex justify-between"><span>Jalan otomatis</span><kbd className="text-gold-300">Klik Lantai</kbd></li>
-            <li className="flex justify-between"><span>Duduk / Interaksi</span><kbd className="text-gold-300">E</kbd></li>
-            <li className="flex justify-between"><span>Emote Radial</span><kbd className="text-gold-300">Space</kbd></li>
-            <li className="flex justify-between"><span>Fokus 25m</span><kbd className="text-gold-300">F</kbd></li>
-            <li className="flex justify-between"><span>Cari & Pindah</span><kbd className="text-gold-300">⌘K / Ctrl+K</kbd></li>
-            <li className="flex justify-between"><span>Zoom Kamera</span><kbd className="text-gold-300">+ / - / Scroll</kbd></li>
+          <ul className="space-y-2 text-fog-200">
+            <li className="flex items-center justify-between">
+              <span>Jalan</span>
+              <kbd className="kbd">WASD / Panah</kbd>
+            </li>
+            <li className="flex items-center justify-between">
+              <span>Jalan otomatis</span>
+              <kbd className="kbd">Klik Lantai</kbd>
+            </li>
+            <li className="flex items-center justify-between">
+              <span>Duduk / Interaksi</span>
+              <kbd className="kbd">E</kbd>
+            </li>
+            <li className="flex items-center justify-between">
+              <span>Emote Radial</span>
+              <kbd className="kbd">Space</kbd>
+            </li>
+            <li className="flex items-center justify-between">
+              <span>Fokus 25m</span>
+              <kbd className="kbd">F</kbd>
+            </li>
+            <li className="flex items-center justify-between">
+              <span>Peta Mini</span>
+              <kbd className="kbd">M</kbd>
+            </li>
+            <li className="flex items-center justify-between">
+              <span>Cari & Pindah</span>
+              <kbd className="kbd">⌘K / Ctrl+K</kbd>
+            </li>
+            <li className="flex items-center justify-between">
+              <span>Zoom Kamera</span>
+              <kbd className="kbd">+ / - / Scroll</kbd>
+            </li>
           </ul>
         </div>
       )}
@@ -944,7 +1073,7 @@ export function OfficeHud({
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`island px-4 py-2 text-xs font-medium shadow-lg ${
+            className={`island px-4 py-2 text-xs font-medium shadow-lg animate-fade-up ${
               t.tone === 'gold'
                 ? 'border-gold-400/50 text-gold-300'
                 : t.tone === 'mint'
@@ -967,11 +1096,11 @@ function StatusDot({ status }: { status: PresenceStatus }) {
     <span
       className={`h-2.5 w-2.5 shrink-0 rounded-full ${
         status === 'available'
-          ? 'bg-mint-400'
+          ? 'bg-mint-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]'
           : status === 'focus'
-            ? 'bg-gold-400'
+            ? 'bg-gold-400 shadow-[0_0_8px_rgba(245,185,66,0.65)]'
             : status === 'busy'
-              ? 'bg-rose-400'
+              ? 'bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.65)]'
               : 'bg-fog-500'
       }`}
     />
@@ -996,7 +1125,7 @@ function PeerCard({
   onJoinFocus?: () => void;
 }) {
   return (
-    <div className="group rounded-xl border border-line-soft bg-ink-800/60 p-2 space-y-2 hover:border-line">
+    <div className="group rounded-xl border border-white/6 bg-ink-950/45 p-2.5 space-y-2 transition-colors hover:border-white/14">
       <div className="flex items-center gap-2.5">
         <PixelAvatarBadge appearance={peer.avatar} size={32} />
         <div className="min-w-0 flex-1">
@@ -1008,39 +1137,46 @@ function PeerCard({
         <StatusDot status={peer.status} />
       </div>
 
-      <div className="flex flex-wrap items-center gap-1">
+      <div className="flex items-center gap-1">
         <button
           type="button"
           onClick={onRing}
-          className="rounded-lg border border-line bg-ink-900 px-2 py-1 text-[10px] font-semibold text-fog-200 hover:border-gold-400/50 hover:text-gold-300"
+          title="Panggil rekan ke mejamu"
+          className="flex h-7 flex-1 items-center justify-center gap-1 rounded-lg border border-white/8 bg-white/4 px-2 text-[10px] font-semibold text-fog-200 transition-colors hover:border-gold-400/50 hover:text-gold-300"
         >
-          Panggil
+          <IconBell size={11} />
+          <span>Panggil</span>
         </button>
         <button
           type="button"
           onClick={onDm}
-          className="rounded-lg border border-line bg-ink-900 px-2 py-1 text-[10px] font-semibold text-fog-200 hover:border-gold-400/50 hover:text-gold-300"
+          title="Kirim pesan pribadi (DM)"
+          className="flex h-7 items-center justify-center gap-1 rounded-lg border border-white/8 bg-white/4 px-2 text-[10px] font-semibold text-fog-200 transition-colors hover:border-gold-400/50 hover:text-gold-300"
         >
-          DM
+          <IconChat size={11} />
+          <span>DM</span>
         </button>
         <button
           type="button"
           onClick={onFollow}
-          className={`rounded-lg border px-2 py-1 text-[10px] font-semibold ${
+          title={following ? 'Berhenti mengikuti' : 'Ikuti langkah rekan'}
+          className={`flex h-7 items-center justify-center gap-1 rounded-lg border px-2 text-[10px] font-semibold transition-colors ${
             following
               ? 'border-mint-400/50 bg-mint-400/15 text-mint-400'
-              : 'border-line bg-ink-900 text-fog-200 hover:border-mint-400/40'
+              : 'border-white/8 bg-white/4 text-fog-200 hover:border-mint-400/40'
           }`}
         >
-          {following ? 'Berhenti' : 'Ikuti'}
+          <IconFollow size={11} />
+          <span>{following ? 'Stop' : 'Ikuti'}</span>
         </button>
         {onJoinFocus && (
           <button
             type="button"
             onClick={onJoinFocus}
-            className="rounded-lg border border-gold-400/40 bg-gold-400/15 px-2 py-1 text-[10px] font-semibold text-gold-300 hover:bg-gold-400/25"
+            title="Ikut Co-Focus"
+            className="flex h-7 items-center justify-center gap-1 rounded-lg border border-gold-400/40 bg-gold-400/15 px-2 text-[10px] font-semibold text-gold-300 hover:bg-gold-400/25"
           >
-            Ikut Fokus
+            <IconTimer size={11} />
           </button>
         )}
       </div>
@@ -1068,18 +1204,25 @@ function DockButton({
       type="button"
       onClick={onClick}
       aria-label={label}
-      className={`relative flex min-w-13 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition-colors ${
+      className={`relative flex min-w-13 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-[10px] font-semibold transition-all ${
         active && highlight === 'gold'
-          ? 'bg-gold-400 text-ink-950'
+          ? 'bg-gradient-to-b from-gold-300 to-gold-400 text-ink-950 shadow-[0_6px_18px_-6px_rgba(245,185,66,0.75)]'
           : active
-            ? 'bg-ink-700 text-gold-300 border border-gold-400/40'
-            : 'text-fog-200 hover:bg-ink-700/80 hover:text-fog-50'
+            ? 'border border-gold-400/40 bg-white/10 text-gold-300'
+            : 'text-fog-200 hover:bg-white/8 hover:text-fog-50'
       }`}
     >
       {icon}
       <span>{label}</span>
+      {active && (
+        <span
+          className={`absolute -bottom-0.5 h-0.5 w-4 rounded-full ${
+            highlight === 'gold' ? 'bg-ink-950/60' : 'bg-gold-400'
+          }`}
+        />
+      )}
       {badge !== undefined && (
-        <span className="absolute right-1.5 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-gold-400 px-1 text-[9px] font-bold text-ink-950">
+        <span className="absolute right-1.5 top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-gold-400 px-1 text-[9px] font-bold text-ink-950 shadow">
           {badge > 9 ? '9+' : badge}
         </span>
       )}

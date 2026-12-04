@@ -13,7 +13,13 @@ import {
   type MapZone,
   type PresenceStatus,
 } from '@playworks/shared';
-import { drawPixelAvatar, getAtlas, getObjectSprite, type PixelAtlas } from './assets';
+import {
+  drawPixelAvatar,
+  getAtlas,
+  getObjectSprite,
+  paintMapBase,
+  type PixelAtlas,
+} from './assets';
 import { OBJECT_CATALOG } from './catalog';
 import { findPath, type TilePoint } from './pathfinding';
 
@@ -109,6 +115,13 @@ export function createOfficeEngine(
 
   let map: MapData = initialMap;
   let floorBuffer: HTMLCanvasElement | null = null;
+  let lightSources: Array<{ x: number; y: number; r: number; color: string; a: number }> = [];
+  let windowCols: number[] = [];
+  const dustMotes = Array.from({ length: 46 }, (_, i) => ({
+    seed: i * 9.137,
+    x: Math.random(),
+    y: Math.random(),
+  }));
   let solidGrid = new Uint8Array(map.width * map.height);
   const lockedZones = new Set<string>();
   const allowedLockedZones = new Set<string>();
@@ -182,27 +195,24 @@ export function createOfficeEngine(
     buf.width = map.width * TILE_SIZE;
     buf.height = map.height * TILE_SIZE;
     const bctx = buf.getContext('2d')!;
-    bctx.imageSmoothingEnabled = false;
+    paintMapBase(bctx, map, atlas, { flatObjects: true });
+    floorBuffer = buf;
 
-    for (let y = 0; y < map.height; y++) {
-      for (let x = 0; x < map.width; x++) {
-        const mat = map.floor[tileIndex(map, x, y)];
-        bctx.drawImage(atlas.floors[mat], x * TILE_SIZE, y * TILE_SIZE);
-        const wall = map.walls[tileIndex(map, x, y)];
-        if (wall !== 'none') {
-          bctx.drawImage(atlas.walls[wall], x * TILE_SIZE, y * TILE_SIZE);
-        }
+    // Cache light sources for the atmosphere pass
+    lightSources = [];
+    for (const obj of map.objects) {
+      if (obj.kind === 'floor_lamp') {
+        lightSources.push({ x: (obj.x + 0.5) * TILE_SIZE, y: (obj.y + 0.6) * TILE_SIZE, r: 92, color: '255, 196, 110', a: 0.26 });
+      } else if (obj.kind === 'coffee_machine') {
+        lightSources.push({ x: (obj.x + 0.5) * TILE_SIZE, y: (obj.y + 0.3) * TILE_SIZE, r: 40, color: '255, 180, 100', a: 0.14 });
+      } else if (obj.kind === 'desk_pc') {
+        lightSources.push({ x: (obj.x + 0.5) * TILE_SIZE, y: (obj.y + 0.35) * TILE_SIZE, r: 26, color: '120, 220, 240', a: 0.1 });
       }
     }
-
-    for (const obj of map.objects) {
-      const spec = OBJECT_CATALOG[obj.kind];
-      if (!spec.flat) continue;
-      const sprite = getObjectSprite(atlas, obj.kind, obj.variant ?? 0, obj.facing ?? 'up');
-      bctx.drawImage(sprite, obj.x * TILE_SIZE, obj.y * TILE_SIZE);
+    windowCols = [];
+    for (let x = 0; x < map.width; x++) {
+      if (map.walls[tileIndex(map, x, 1)] === 'window') windowCols.push(x);
     }
-
-    floorBuffer = buf;
   }
 
   function spawnAtDefault() {
@@ -629,7 +639,7 @@ export function createOfficeEngine(
 
   function render(now: number) {
     const epochNow = Date.now();
-    ctx.fillStyle = '#091310';
+    ctx.fillStyle = '#060d0b';
     ctx.fillRect(0, 0, viewW, viewH);
 
     ctx.save();
@@ -638,6 +648,11 @@ export function createOfficeEngine(
     ctx.translate(Math.round(-camX), Math.round(-camY));
     ctx.imageSmoothingEnabled = false;
 
+    const mapW = map.width * TILE_SIZE;
+    const mapH = map.height * TILE_SIZE;
+    // Soft drop shadow so the building floats above the void
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.fillRect(6, 10, mapW, mapH);
     if (floorBuffer) ctx.drawImage(floorBuffer, 0, 0);
 
     // Zone overlays
@@ -649,27 +664,37 @@ export function createOfficeEngine(
 
       if (z.kind === 'private') {
         const isLocked = lockedZones.has(z.id);
-        ctx.fillStyle = isLocked ? 'rgba(251, 113, 133, 0.09)' : 'rgba(79, 209, 232, 0.07)';
+        const rgb = isLocked ? '251, 113, 133' : '79, 209, 232';
+        const inside = currentPrimaryZoneId === z.id;
+        ctx.fillStyle = `rgba(${rgb}, ${inside ? 0.08 : 0.05})`;
         ctx.fillRect(zx, zy, zw, zh);
+        // inner glow edge
+        ctx.strokeStyle = `rgba(${rgb}, 0.16)`;
+        ctx.lineWidth = 4;
+        ctx.strokeRect(zx + 3, zy + 3, zw - 6, zh - 6);
         ctx.save();
-        ctx.strokeStyle = isLocked ? '#fb7185' : '#4fd1e8';
+        ctx.strokeStyle = `rgba(${rgb}, 0.9)`;
         ctx.lineWidth = 1.5;
         ctx.setLineDash([6, 4]);
+        ctx.lineDashOffset = -(now * 0.012) % 10;
         ctx.strokeRect(zx + 1, zy + 1, zw - 2, zh - 2);
         ctx.restore();
-
-        ctx.fillStyle = isLocked ? 'rgba(251, 113, 133, 0.9)' : 'rgba(186, 238, 250, 0.78)';
-        ctx.font = '600 9px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(z.name.toUpperCase() + (isLocked ? ' • TERKUNCI' : ''), zx + 8, zy + 13);
+        drawZoneChip(
+          zx + 6,
+          zy + 6,
+          z.name.toUpperCase() + (isLocked ? ' · TERKUNCI' : ' · PRIVAT'),
+          isLocked ? '#fb7185' : '#4fd1e8',
+        );
       } else if (z.kind === 'focus') {
-        ctx.fillStyle = 'rgba(245, 185, 66, 0.07)';
+        ctx.fillStyle = 'rgba(245, 185, 66, 0.06)';
         ctx.fillRect(zx, zy, zw, zh);
-        ctx.strokeStyle = 'rgba(245, 185, 66, 0.35)';
+        ctx.save();
+        ctx.strokeStyle = 'rgba(245, 185, 66, 0.55)';
         ctx.lineWidth = 1;
+        ctx.setLineDash([2, 3]);
         ctx.strokeRect(zx + 0.5, zy + 0.5, zw - 1, zh - 1);
-        ctx.fillStyle = 'rgba(251, 215, 127, 0.75)';
-        ctx.font = '600 8px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(z.name.toUpperCase(), zx + 6, zy + 11);
+        ctx.restore();
+        drawZoneChip(zx + 6, zy + 6, z.name.toUpperCase(), '#f5b942');
       } else if (z.kind === 'lounge') {
         const grad = ctx.createRadialGradient(
           zx + zw * 0.45,
@@ -679,26 +704,18 @@ export function createOfficeEngine(
           zy + zh * 0.55,
           zw * 0.65,
         );
-        grad.addColorStop(0, 'rgba(245, 185, 66, 0.19)');
-        grad.addColorStop(1, 'rgba(245, 185, 66, 0)');
+        grad.addColorStop(0, 'rgba(255, 190, 90, 0.16)');
+        grad.addColorStop(1, 'rgba(255, 190, 90, 0)');
         ctx.fillStyle = grad;
         ctx.fillRect(zx, zy, zw, zh);
-        ctx.fillStyle = 'rgba(251, 215, 127, 0.65)';
-        ctx.font = '600 8px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(z.name.toUpperCase(), zx + zw - 92, zy + 12);
+        drawZoneChip(zx + zw - 8, zy + 6, z.name.toUpperCase(), '#fbd77f', 'right');
       } else if (z.kind === 'portal') {
-        ctx.fillStyle = 'rgba(15, 29, 25, 0.85)';
-        ctx.fillRect(zx + 10, zy - 8, 76, 14);
-        ctx.strokeStyle = 'rgba(79, 209, 232, 0.55)';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(zx + 10, zy - 8, 76, 14);
-        ctx.fillStyle = '#e0f2fe';
-        ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText('▲ TANGGA LT. 2', zx + 16, zy + 2);
+        const pulse = 0.5 + 0.5 * Math.sin(now * 0.004);
+        ctx.fillStyle = `rgba(79, 209, 232, ${0.06 + pulse * 0.06})`;
+        ctx.fillRect(zx, zy, zw, zh);
+        drawZoneChip(zx + zw / 2, zy - 2, '▲ TANGGA LT. 2', '#7dd3fc', 'center');
       } else if (z.kind === 'area') {
-        ctx.fillStyle = 'rgba(241, 245, 243, 0.42)';
-        ctx.font = '600 8px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(z.name.toUpperCase(), zx + 6, zy + 11);
+        drawZoneChip(zx + 6, zy + 6, z.name.toUpperCase(), '#d1d5db');
       }
     }
 
@@ -856,35 +873,167 @@ export function createOfficeEngine(
     }
     ctx.globalAlpha = 1;
 
-    // Living Lighting pass
+    // ── Living Lighting & Atmosphere pass ──────────────────────────────────
     const hour = new Date().getHours();
-    const beamAlpha = hour >= 6 && hour <= 17 ? 0.12 : 0.05;
-    for (let x = 0; x < map.width; x++) {
-      if (map.walls[tileIndex(map, x, 1)] !== 'window') continue;
+    const isNight = hour >= 18 || hour < 6;
+    const beamAlpha = isNight ? 0.04 : 0.11;
+
+    if (isNight) {
+      ctx.fillStyle = 'rgba(12, 22, 40, 0.22)';
+      ctx.fillRect(0, 0, mapW, mapH);
+    }
+
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const lampBoost = isNight ? 1.6 : 1;
+    for (const l of lightSources) {
+      const flicker = 1 + Math.sin(now * 0.003 + l.x) * 0.04;
+      const g = ctx.createRadialGradient(l.x, l.y, 2, l.x, l.y, l.r * flicker);
+      g.addColorStop(0, `rgba(${l.color}, ${Math.min(0.5, l.a * lampBoost)})`);
+      g.addColorStop(1, `rgba(${l.color}, 0)`);
+      ctx.fillStyle = g;
+      ctx.fillRect(l.x - l.r * 1.1, l.y - l.r * 1.1, l.r * 2.2, l.r * 2.2);
+    }
+
+    // Volumetric diagonal sunbeams from the top windows
+    for (const x of windowCols) {
       const wx = x * TILE_SIZE;
       const wy = 2 * TILE_SIZE;
-      const grad = ctx.createLinearGradient(wx, wy, wx - 24, wy + 130);
-      grad.addColorStop(0, `rgba(255, 232, 168, ${beamAlpha})`);
-      grad.addColorStop(1, 'rgba(255, 232, 168, 0)');
+      const len = 170;
+      const grad = ctx.createLinearGradient(wx, wy, wx - 50, wy + len);
+      grad.addColorStop(0, `rgba(255, 226, 160, ${beamAlpha})`);
+      grad.addColorStop(0.6, `rgba(255, 226, 160, ${beamAlpha * 0.45})`);
+      grad.addColorStop(1, 'rgba(255, 226, 160, 0)');
       ctx.fillStyle = grad;
       ctx.beginPath();
-      ctx.moveTo(wx, wy);
-      ctx.lineTo(wx + TILE_SIZE, wy);
-      ctx.lineTo(wx + TILE_SIZE - 26, wy + 130);
-      ctx.lineTo(wx - 26, wy + 130);
+      ctx.moveTo(wx + 2, wy);
+      ctx.lineTo(wx + TILE_SIZE - 2, wy);
+      ctx.lineTo(wx + TILE_SIZE - 58, wy + len);
+      ctx.lineTo(wx - 54, wy + len);
       ctx.closePath();
       ctx.fill();
     }
+    ctx.restore();
 
-    if (hour >= 18 || hour < 6) {
-      ctx.fillStyle = 'rgba(10, 20, 32, 0.14)';
-      ctx.fillRect(0, 0, map.width * TILE_SIZE, map.height * TILE_SIZE);
+    // Floating dust motes inside the sunbeams
+    if (windowCols.length > 0 && !isNight) {
+      for (const m of dustMotes) {
+        const col = windowCols[Math.floor(m.x * windowCols.length) % windowCols.length];
+        const t = (now * 0.00004 + m.y + m.seed * 0.01) % 1;
+        const wx = col * TILE_SIZE + 16 - t * 50 + Math.sin(now * 0.0012 + m.seed) * 6;
+        const wy = 2 * TILE_SIZE + t * 160;
+        const a = Math.sin(t * Math.PI) * 0.55;
+        ctx.fillStyle = `rgba(255, 240, 200, ${a})`;
+        ctx.fillRect(Math.round(wx), Math.round(wy), 1, 1);
+      }
+    }
+
+    // Rising steam from the espresso machine
+    for (const obj of map.objects) {
+      if (obj.kind !== 'coffee_machine') continue;
+      for (let i = 0; i < 3; i++) {
+        const t = ((now * 0.0006 + i / 3) % 1);
+        const sx = obj.x * TILE_SIZE + 15 + Math.sin(now * 0.004 + i * 2) * 2;
+        const sy = obj.y * TILE_SIZE + 8 - t * 16;
+        ctx.fillStyle = `rgba(255, 255, 255, ${0.5 * (1 - t)})`;
+        ctx.fillRect(Math.round(sx), Math.round(sy), 2, 2);
+      }
+    }
+
+    // Diegetic interaction prompt for the nearest chair / board / item
+    if (!sitting) {
+      const near = findNearbyChairOrInteractable(px, py);
+      if (near) {
+        const spec = OBJECT_CATALOG[near.kind];
+        const ox = (near.x + spec.w / 2) * TILE_SIZE;
+        const oy = near.y * TILE_SIZE;
+        const bob = Math.sin(now * 0.006) * 1.5;
+        const label =
+          spec.interactable === 'whiteboard'
+            ? 'Buka papan'
+            : spec.interactable === 'bulletin'
+              ? 'Baca'
+              : spec.interactable === 'coffee'
+                ? 'Seduh kopi'
+                : spec.interactable === 'collectible'
+                  ? 'Ambil'
+                  : 'Duduk';
+        // highlight ring
+        ctx.save();
+        ctx.strokeStyle = `rgba(245, 185, 66, ${0.55 + Math.sin(now * 0.008) * 0.25})`;
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 2]);
+        ctx.strokeRect(near.x * TILE_SIZE + 1.5, oy + 1.5, spec.w * TILE_SIZE - 3, spec.h * TILE_SIZE - 3);
+        ctx.restore();
+        ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+        const lw = ctx.measureText(label).width;
+        const w = lw + 24;
+        const x0 = Math.round(ox - w / 2);
+        const y0 = Math.round(oy - 16 + bob);
+        ctx.fillStyle = 'rgba(9, 19, 16, 0.92)';
+        ctx.beginPath();
+        ctx.roundRect(x0, y0, w, 13, 4);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(245, 185, 66, 0.6)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.fillStyle = '#f5b942';
+        ctx.beginPath();
+        ctx.roundRect(x0 + 2, y0 + 2, 11, 9, 2);
+        ctx.fill();
+        ctx.fillStyle = '#1a1206';
+        ctx.fillText('E', x0 + 5, y0 + 9.5);
+        ctx.fillStyle = '#f1f5f3';
+        ctx.fillText(label, x0 + 17, y0 + 9.5);
+      }
     }
 
     ctx.restore();
 
+    // Screen-space cinematic vignette
+    const vg = ctx.createRadialGradient(
+      viewW / 2,
+      viewH / 2,
+      Math.min(viewW, viewH) * 0.38,
+      viewW / 2,
+      viewH / 2,
+      Math.max(viewW, viewH) * 0.75,
+    );
+    vg.addColorStop(0, 'rgba(4, 10, 8, 0)');
+    vg.addColorStop(1, 'rgba(4, 10, 8, 0.55)');
+    ctx.fillStyle = vg;
+    ctx.fillRect(0, 0, viewW, viewH);
+
     const sp = worldToScreen(px * TILE_SIZE, py * TILE_SIZE);
     callbacks.onLocalScreenPos?.(sp.x, sp.y);
+  }
+
+  function drawZoneChip(
+    x: number,
+    y: number,
+    text: string,
+    accent: string,
+    align: 'left' | 'right' | 'center' = 'left',
+  ) {
+    ctx.font = '700 7px "Plus Jakarta Sans", sans-serif';
+    const tw = ctx.measureText(text).width;
+    const w = Math.round(tw + 16);
+    const h = 12;
+    const x0 = Math.round(align === 'left' ? x : align === 'right' ? x - w : x - w / 2);
+    const y0 = Math.round(y);
+    ctx.fillStyle = 'rgba(8, 17, 14, 0.78)';
+    ctx.beginPath();
+    ctx.roundRect(x0, y0, w, h, 6);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(x0 + 6, y0 + h / 2, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(241, 245, 243, 0.88)';
+    ctx.fillText(text, x0 + 11, y0 + 8.5);
   }
 
   function drawNameplate(
@@ -953,17 +1102,37 @@ export function createOfficeEngine(
   }
 
   function drawSpeechBubble(c: CanvasRenderingContext2D, cx: number, cy: number, text: string) {
-    c.font = '600 10px "Plus Jakarta Sans", sans-serif';
-    const w = Math.min(180, c.measureText(text).width + 16);
-    const h = 20;
+    c.font = '600 9px "Plus Jakarta Sans", sans-serif';
+    const w = Math.min(170, c.measureText(text).width + 16);
+    const h = 18;
     const x0 = Math.round(cx - w / 2);
-    const y0 = Math.round(cy - h);
-    c.fillStyle = '#f8faf8';
+    const y0 = Math.round(cy - h - 4);
+    // shadow
+    c.fillStyle = 'rgba(0, 0, 0, 0.25)';
     c.beginPath();
-    c.roundRect(x0, y0, w, h, 8);
+    c.roundRect(x0 + 1, y0 + 2, w, h, 7);
     c.fill();
-    c.fillStyle = '#091310';
-    c.fillText(text, x0 + 8, y0 + 13.5, w - 16);
+    c.fillStyle = '#fbfaf6';
+    c.strokeStyle = '#1c1410';
+    c.lineWidth = 1;
+    c.beginPath();
+    c.roundRect(x0 + 0.5, y0 + 0.5, w, h, 7);
+    c.fill();
+    c.stroke();
+    // tail
+    c.beginPath();
+    c.moveTo(cx - 4, y0 + h);
+    c.lineTo(cx, y0 + h + 5);
+    c.lineTo(cx + 4, y0 + h);
+    c.closePath();
+    c.fill();
+    c.beginPath();
+    c.moveTo(cx - 4, y0 + h + 0.5);
+    c.lineTo(cx, y0 + h + 5);
+    c.lineTo(cx + 4, y0 + h + 0.5);
+    c.stroke();
+    c.fillStyle = '#16201c';
+    c.fillText(text, x0 + 8, y0 + 12.5, w - 16);
   }
 
   function drawPixelEmoteBubble(

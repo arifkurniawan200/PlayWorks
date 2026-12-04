@@ -19,10 +19,17 @@ import {
 } from '@playworks/shared';
 import { api, ApiClientError } from '../../lib/api';
 import { useAuthStore } from '../../lib/auth';
-import { getAtlas, getObjectSprite } from '../../engine/assets';
+import { getAtlas, getObjectSprite, paintMapBase } from '../../engine/assets';
 import { OBJECT_CATALOG } from '../../engine/catalog';
 import { BrandMark, ToggleSwitch } from '../../components/ui/Primitives';
-import { IconLock, IconTrash } from '../../components/ui/Icons';
+import {
+  IconCompass,
+  IconLayers,
+  IconLock,
+  IconSofa,
+  IconTrash,
+  IconTrophy,
+} from '../../components/ui/Icons';
 
 type StudioMode = 'architecture' | 'furniture' | 'zones' | 'gamification';
 
@@ -30,10 +37,10 @@ const FLOOR_BRUSHES: Array<{ mat: FloorMaterial; label: string; swatch: string }
   { mat: 'wood', label: 'Kayu Hangat', swatch: '#b97e45' },
   { mat: 'wood_dark', label: 'Kayu Gelap', swatch: '#9c693a' },
   { mat: 'cobble', label: 'Jalan Batu', swatch: '#85939d' },
-  { mat: 'tile_grey', label: 'Keramik Utility', swatch: '#97a6a8' },
+  { mat: 'tile_grey', label: 'Keramik Abu', swatch: '#97a6a8' },
   { mat: 'carpet_teal', label: 'Karpet Privat', swatch: '#5f8b8e' },
-  { mat: 'carpet_amber', label: 'Karpet Lounge', swatch: '#d9a441' },
-  { mat: 'grass', label: 'Rumput Taman', swatch: '#4d8a55' },
+  { mat: 'carpet_amber', label: 'Karpet Emas', swatch: '#d9a441' },
+  { mat: 'grass', label: 'Taman Hijau', swatch: '#4d8a55' },
 ];
 
 const WALL_BRUSHES: Array<{ kind: WallKind; label: string; swatch: string }> = [
@@ -129,12 +136,12 @@ export function StudioPage() {
   const [zoneTool, setZoneTool] = useState<'select' | ZoneKind>('select');
   const [collectibleLabel, setCollectibleLabel] = useState('Trofi Rahasia');
   const [selectedZoneId, setSelectedZoneId] = useState<string | null>(null);
-  const [zoom, setZoom] = useState(0.65);
+  const [zoom, setZoom] = useState(0.55);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const draggingRef = useRef(false);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
-  const hoverTileRef = useRef<{ x: number; y: number } | null>(null);
+  const [hoverTile, setHoverTile] = useState<{ x: number; y: number } | null>(null);
   const [zoneDraftRect, setZoneDraftRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null);
 
   const toast = useCallback((text: string, tone: 'mint' | 'gold' | 'danger' = 'mint') => {
@@ -227,17 +234,8 @@ export function StudioPage() {
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, W, H);
 
-    // 1. Floor & walls
-    for (let y = 0; y < map.height; y++) {
-      for (let x = 0; x < map.width; x++) {
-        const mat = map.floor[tileIndex(map, x, y)];
-        ctx.drawImage(atlas.floors[mat], x * TILE_SIZE, y * TILE_SIZE);
-        const wall = map.walls[tileIndex(map, x, y)];
-        if (wall !== 'none') {
-          ctx.drawImage(atlas.walls[wall], x * TILE_SIZE, y * TILE_SIZE);
-        }
-      }
-    }
+    // 1. Floor, walls & ambient occlusion
+    paintMapBase(ctx, map, atlas, { flatObjects: false });
 
     // 2. Subtle 32x32 snap grid
     ctx.strokeStyle = 'rgba(241, 245, 243, 0.08)';
@@ -331,7 +329,44 @@ export function StudioPage() {
         zoneDraftRect.h * TILE_SIZE,
       );
     }
-  }, [map, selectedZoneId, zoneDraftRect]);
+
+    // 6. Live hover tile / ghost furniture preview
+    if (hoverTile && !zoneDraftRect) {
+      let gw = 1;
+      let gh = 1;
+      if (mode === 'furniture' && selectedFurniture !== 'erase') {
+        const spec = OBJECT_CATALOG[selectedFurniture];
+        gw = spec.w;
+        gh = spec.h;
+        ctx.save();
+        ctx.globalAlpha = 0.65;
+        ctx.drawImage(
+          getObjectSprite(atlas, selectedFurniture, 0, 'up'),
+          hoverTile.x * TILE_SIZE,
+          hoverTile.y * TILE_SIZE,
+        );
+        ctx.restore();
+      } else if (mode === 'gamification') {
+        ctx.save();
+        ctx.globalAlpha = 0.7;
+        ctx.drawImage(
+          getObjectSprite(atlas, 'collectible', 0, 'up'),
+          hoverTile.x * TILE_SIZE,
+          hoverTile.y * TILE_SIZE,
+        );
+        ctx.restore();
+      }
+      ctx.strokeStyle =
+        mode === 'furniture' && selectedFurniture === 'erase' ? '#fb7185' : '#f5b942';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(
+        hoverTile.x * TILE_SIZE + 1,
+        hoverTile.y * TILE_SIZE + 1,
+        gw * TILE_SIZE - 2,
+        gh * TILE_SIZE - 2,
+      );
+    }
+  }, [map, selectedZoneId, zoneDraftRect, hoverTile, mode, selectedFurniture]);
 
   function pointerToTile(e: React.PointerEvent<HTMLCanvasElement>): { x: number; y: number } | null {
     const c = canvasRef.current;
@@ -422,7 +457,9 @@ export function StudioPage() {
 
   function handlePointerMove(e: React.PointerEvent<HTMLCanvasElement>) {
     const pt = pointerToTile(e);
-    hoverTileRef.current = pt;
+    setHoverTile((prev) =>
+      prev?.x === pt?.x && prev?.y === pt?.y ? prev : pt,
+    );
     if (!draggingRef.current || !pt) return;
 
     if (mode === 'architecture') {
@@ -558,7 +595,7 @@ export function StudioPage() {
   return (
     <div className="flex h-full flex-col bg-ink-950 text-fog-50 select-none">
       {/* TOP TOOLBAR (Redesign 3: Back + Floor | 4-Step Mode Bar | Undo/Redo + Gold Publish) */}
-      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line-soft bg-ink-850 px-4 py-2.5 text-xs">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-white/6 bg-ink-900/80 px-4 py-2.5 text-xs backdrop-blur-xl">
         <div className="flex items-center gap-2">
           <Link to={`/room/${slug}`} className="btn-ghost h-8 px-3 text-xs">
             ← Kembali ke Kantor
@@ -578,28 +615,30 @@ export function StudioPage() {
         </div>
 
         {/* 4-STEP SEGMENTED BAR */}
-        <div className="flex items-center gap-1 rounded-xl border border-line bg-ink-900 p-1">
+        <div className="flex items-center gap-1 rounded-2xl border border-white/8 bg-ink-950/75 p-1 shadow-inner">
           {(
             [
-              ['architecture', 'Arsitektur'],
-              ['furniture', 'Furnitur'],
-              ['zones', 'Zona & Audio'],
-              ['gamification', 'Gamifikasi'],
-            ] as Array<[StudioMode, string]>
-          ).map(([k, label]) => (
+              ['architecture', 'Arsitektur', <IconLayers key="a" size={13} />],
+              ['furniture', 'Furnitur', <IconSofa key="f" size={13} />],
+              ['zones', 'Zona & Audio', <IconCompass key="z" size={13} />],
+              ['gamification', 'Gamifikasi', <IconTrophy key="g" size={13} />],
+            ] as Array<[StudioMode, string, React.ReactNode]>
+          ).map(([k, label, icon]) => (
             <button
               key={k}
               type="button"
               onClick={() => setMode(k)}
-              className={`rounded-lg px-3 py-1.5 font-semibold transition-colors ${
+              className={`flex items-center gap-1.5 rounded-xl px-3 py-1.5 font-semibold transition-all ${
                 mode === k
-                  ? 'bg-gold-400 text-ink-950'
-                  : 'text-fog-400 hover:bg-ink-800 hover:text-fog-50'
+                  ? 'bg-gradient-to-b from-gold-300 to-gold-400 text-ink-950 shadow-sm'
+                  : 'text-fog-400 hover:bg-white/6 hover:text-fog-50'
               }`}
             >
-              {label}
+              {icon}
+              <span>{label}</span>
             </button>
           ))}
+          <div className="mx-0.5 h-5 w-px bg-white/8" />
           <button
             type="button"
             onClick={() => {
@@ -613,7 +652,7 @@ export function StudioPage() {
               });
               toast('Basic Layout dimuat ulang (klik Publikasikan untuk simpan).', 'gold');
             }}
-            className="rounded-lg px-2.5 py-1.5 text-fog-400 hover:bg-ink-800 hover:text-gold-300"
+            className="rounded-xl px-2.5 py-1.5 text-fog-400 transition-colors hover:bg-white/6 hover:text-gold-300"
           >
             Template Dasar
           </button>
@@ -664,7 +703,7 @@ export function StudioPage() {
       {/* MAIN STUDIO WORKSPACE */}
       <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* LEFT FLOATING ASSET & TOOL DRAWER */}
-        <aside className="w-64 shrink-0 overflow-y-auto border-r border-line-soft bg-ink-850 p-3 space-y-4">
+        <aside className="w-64 shrink-0 overflow-y-auto border-r border-white/6 bg-ink-900/65 p-3 space-y-4 backdrop-blur-xl">
           {mode === 'architecture' && (
             <>
               <div>
@@ -849,12 +888,13 @@ export function StudioPage() {
         </aside>
 
         {/* CENTER EDITABLE CANVAS */}
-        <div className="relative flex-1 overflow-auto bg-ink-950 p-6">
+        <div className="relative flex-1 overflow-auto bg-ink-950 grid-backdrop p-6">
           {/* Floating contextual quick actions above canvas when a zone is selected */}
           {selectedZone && (
-            <div className="sticky top-0 z-20 mx-auto mb-3 flex w-fit items-center gap-2 island px-3 py-1.5 text-xs">
+            <div className="sticky top-0 z-20 mx-auto mb-3 flex w-fit items-center gap-2.5 island px-3.5 py-1.5 text-xs">
+              <span className="h-2 w-2 rounded-full bg-cyan-400" />
               <span className="font-semibold text-cyan-400">{selectedZone.name}</span>
-              <span className="text-fog-500">•</span>
+              <span className="text-fog-500">·</span>
               <button
                 type="button"
                 onClick={duplicateSelectedZone}
@@ -873,7 +913,7 @@ export function StudioPage() {
           )}
 
           <div
-            className="mx-auto w-fit overflow-hidden rounded-xl border border-line shadow-2xl"
+            className="mx-auto w-fit overflow-hidden rounded-2xl border border-white/10 shadow-[0_28px_70px_-20px_rgba(0,0,0,0.9)]"
             style={{
               width: map.width * TILE_SIZE * zoom,
               height: map.height * TILE_SIZE * zoom,
@@ -884,38 +924,48 @@ export function StudioPage() {
               onPointerDown={handlePointerDown}
               onPointerMove={handlePointerMove}
               onPointerUp={handlePointerUp}
-              onPointerLeave={handlePointerUp}
+              onPointerLeave={() => {
+                setHoverTile(null);
+                handlePointerUp();
+              }}
               className="block h-full w-full cursor-crosshair pixelated"
             />
           </div>
 
-          {/* Bottom-left Zoom Pill */}
-          <div className="fixed bottom-4 left-68 z-20 flex items-center gap-1 island px-2 py-1 text-xs">
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.max(0.6, Math.round((z - 0.2) * 10) / 10))}
-              className="px-2 py-0.5 text-fog-200 hover:text-gold-300"
-            >
-              −
-            </button>
-            <span className="w-11 text-center font-semibold text-gold-300">
-              {Math.round(zoom * 100)}%
-            </span>
-            <button
-              type="button"
-              onClick={() => setZoom((z) => Math.min(1.6, Math.round((z + 0.2) * 10) / 10))}
-              className="px-2 py-0.5 text-fog-200 hover:text-gold-300"
-            >
-              +
-            </button>
+          {/* Bottom-left Zoom + Coordinate Pill */}
+          <div className="fixed bottom-4 left-68 z-20 flex items-center gap-2">
+            <div className="flex items-center gap-1 island px-2 py-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.6, Math.round((z - 0.2) * 10) / 10))}
+                className="px-2 py-0.5 text-fog-200 hover:text-gold-300"
+              >
+                −
+              </button>
+              <span className="w-11 text-center font-semibold text-gold-300">
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(1.6, Math.round((z + 0.2) * 10) / 10))}
+                className="px-2 py-0.5 text-fog-200 hover:text-gold-300"
+              >
+                +
+              </button>
+            </div>
+            {hoverTile && (
+              <div className="island px-2.5 py-1 font-mono text-[11px] text-fog-200">
+                ({hoverTile.x}, {hoverTile.y})
+              </div>
+            )}
           </div>
         </div>
 
         {/* RIGHT CONTEXTUAL INSPECTOR PANEL */}
-        <aside className="w-72 shrink-0 overflow-y-auto border-l border-line-soft bg-ink-850 p-4 space-y-4 text-xs">
+        <aside className="w-72 shrink-0 overflow-y-auto border-l border-white/6 bg-ink-900/65 p-4 space-y-4 text-xs backdrop-blur-xl">
           <div className="flex items-center justify-between">
             <h2 className="font-bold text-fog-50">Inspector Properti</h2>
-            <span className="inline-flex items-center gap-1 rounded-md border border-gold-400/35 bg-gold-400/10 px-2 py-0.5 text-[10px] font-bold text-gold-300">
+            <span className="inline-flex items-center gap-1 rounded-full border border-gold-400/35 bg-gold-400/12 px-2.5 py-0.5 text-[10px] font-bold text-gold-300">
               {isBasicPlan && <IconLock size={10} />}
               {PLANS[ws.planId].name}
             </span>

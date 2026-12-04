@@ -276,16 +276,16 @@ export function WorkspaceDashboard() {
   }
 
   return (
-    <div className="flex min-h-full bg-ink-900 text-fog-50">
+    <div className="flex min-h-full text-fog-50">
       {/* LEFT RAIL */}
-      <aside className="hidden w-60 shrink-0 flex-col border-r border-line-soft bg-ink-850 p-4 md:flex">
-        <Link to="/dashboard" className="mb-5">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-white/6 bg-ink-950/65 p-4 backdrop-blur-xl md:flex">
+        <Link to="/dashboard" className="mb-6 px-1">
           <BrandMark />
         </Link>
 
         <div className="mb-5">
-          <label className="mb-1 block text-[10px] font-semibold uppercase tracking-wider text-fog-500">
-            Workspace
+          <label className="mb-1.5 block px-1 text-[10px] font-bold uppercase tracking-wider text-fog-500">
+            Workspace Aktif
           </label>
           <select
             aria-label="Pilih workspace"
@@ -302,30 +302,36 @@ export function WorkspaceDashboard() {
         </div>
 
         <nav className="space-y-1">
-          {TABS.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setTab(t.key)}
-              className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition-colors ${
-                tab === t.key
-                  ? 'bg-ink-700 text-gold-300 border border-line'
-                  : 'text-fog-400 hover:bg-ink-800 hover:text-fog-50'
-              }`}
-            >
-              {t.icon}
-              <span>{t.label}</span>
-            </button>
-          ))}
+          {TABS.map((t) => {
+            const active = tab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                onClick={() => setTab(t.key)}
+                className={`flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-xs font-semibold transition-all ${
+                  active
+                    ? 'border border-gold-400/25 bg-gold-400/10 text-gold-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]'
+                    : 'text-fog-400 hover:bg-white/5 hover:text-fog-50'
+                }`}
+              >
+                <span className={active ? 'text-gold-400' : 'text-fog-400'}>{t.icon}</span>
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
         </nav>
 
-        <div className="mt-auto rounded-xl border border-line-soft bg-ink-800/70 p-3 text-xs">
-          <div className="text-[11px] text-fog-400">Paket Aktif</div>
-          <div className="mt-0.5 font-bold text-gold-300">{PLANS[ws.planId].name}</div>
+        <div className="mt-auto rounded-2xl border border-gold-400/20 bg-gradient-to-b from-gold-400/10 to-ink-900/70 p-3.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] text-fog-400">Paket Aktif</span>
+            <span className="h-1.5 w-1.5 rounded-full bg-gold-400" />
+          </div>
+          <div className="mt-1 text-sm font-bold text-gold-300">{PLANS[ws.planId].name}</div>
           <button
             type="button"
             onClick={() => setTab('plan')}
-            className="mt-2 text-[11px] font-semibold text-mint-400 hover:underline"
+            className="mt-2.5 text-[11px] font-semibold text-mint-400 hover:underline"
           >
             Kelola kuota →
           </button>
@@ -334,11 +340,11 @@ export function WorkspaceDashboard() {
 
       {/* MAIN CONTENT */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-line-soft bg-ink-850/70 px-5 py-3.5">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-white/6 bg-ink-900/75 px-5 py-3.5 backdrop-blur-xl">
           <div className="flex items-center gap-3">
             <h1 className="text-lg font-bold text-fog-50 sm:text-xl">{ws.name}</h1>
             <span className="inline-flex items-center gap-1.5 rounded-full border border-mint-400/35 bg-mint-400/10 px-2.5 py-0.5 text-xs font-semibold text-mint-400">
-              <span className="h-1.5 w-1.5 rounded-full bg-mint-400" />
+              <span className="h-1.5 w-1.5 rounded-full bg-mint-400 animate-pulse-soft" />
               {heartbeat?.onlineUsers ?? ws.usage.onlineUsers} Online Sekarang
             </span>
           </div>
@@ -353,14 +359,14 @@ export function WorkspaceDashboard() {
         </header>
 
         {/* Mobile Tabs */}
-        <div className="flex gap-1.5 overflow-x-auto border-b border-line-soft px-4 py-2 md:hidden">
+        <div className="flex gap-1.5 overflow-x-auto border-b border-white/6 px-4 py-2 md:hidden">
           {TABS.map((t) => (
             <button
               key={t.key}
               type="button"
               onClick={() => setTab(t.key)}
               className={`shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                tab === t.key ? 'bg-gold-400 text-ink-950' : 'bg-ink-800 text-fog-400'
+                tab === t.key ? 'bg-gold-400 text-ink-950' : 'bg-white/5 text-fog-400'
               }`}
             >
               {t.label}
@@ -370,7 +376,7 @@ export function WorkspaceDashboard() {
 
         {banner && (
           <div
-            className={`mx-5 mt-4 rounded-xl border px-4 py-2.5 text-xs font-medium ${
+            className={`mx-5 mt-4 rounded-xl border px-4 py-2.5 text-xs font-medium animate-fade-up ${
               banner.tone === 'gold'
                 ? 'border-gold-400/50 bg-gold-400/10 text-gold-300'
                 : banner.tone === 'danger'
@@ -384,64 +390,71 @@ export function WorkspaceDashboard() {
 
         <main className="mx-auto w-full max-w-6xl flex-1 p-5 space-y-5">
           {tab === 'overview' && (
-            <div className="grid gap-5 lg:grid-cols-12">
-              {/* HERO: LIVE OFFICE HEARTBEAT */}
-              <div className="card p-5 lg:col-span-8 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-bold text-fog-50">Live Office Heartbeat</h2>
-                    <p className="text-xs text-fog-400">
-                      Pantau tata ruang & zona aktif di Lantai 1 secara langsung.
-                    </p>
-                  </div>
-                  <Link
-                    to={`/studio/${ws.slug}`}
-                    className="btn-ghost h-8 px-3 text-xs hover:border-gold-400/60 hover:text-gold-300"
-                  >
-                    Buka Mapmaker
-                  </Link>
-                </div>
-
-                {floorMap && <HeartbeatPreview map={floorMap} heartbeat={heartbeat} />}
-
-                {floorMap && (
-                  <div className="flex flex-wrap gap-2">
-                    {floorMap.zones
-                      .filter((z) => z.kind === 'private' || z.kind === 'focus' || z.kind === 'lounge')
-                      .map((z) => {
-                        const occ = heartbeat?.zoneCounts[z.id] ?? 0;
-                        return (
-                          <span
-                            key={z.id}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-line bg-ink-900 px-2.5 py-1 text-xs text-fog-200"
-                          >
-                            <span
-                              className={`h-2 w-2 rounded-full ${
-                                z.kind === 'private'
-                                  ? 'bg-cyan-400'
-                                  : z.kind === 'focus'
-                                    ? 'bg-gold-400'
-                                    : 'bg-mint-400'
-                              }`}
-                            />
-                            <span>{z.name}</span>
-                            <span className="font-bold text-fog-50">{occ}</span>
-                          </span>
-                        );
-                      })}
-                  </div>
-                )}
+            <div className="space-y-5">
+              {/* KPI SUMMARY STRIP */}
+              <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+                <KpiCard
+                  label="Online Sekarang"
+                  value={String(heartbeat?.onlineUsers ?? ws.usage.onlineUsers)}
+                  sub="Sinkron real-time"
+                  tone="mint"
+                />
+                <KpiCard
+                  label="Karyawan Terdaftar"
+                  value={`${ws.usage.members}/${ws.usage.seatLimit ?? '∞'}`}
+                  sub={`Paket ${PLANS[ws.planId].name}`}
+                  tone="gold"
+                />
+                <KpiCard
+                  label="Tamu Aktif"
+                  value={`${ws.usage.onlineGuests}/${ws.limits.maxGuestsConcurrent ?? '∞'}`}
+                  sub={ws.settings.allowGuests ? 'Akses tamu aktif' : 'Hanya anggota'}
+                  tone="cyan"
+                />
+                <KpiCard
+                  label="Ruang & Lantai"
+                  value={`${ws.usage.privateZones} privat · ${ws.usage.floors} lt`}
+                  sub="Siap dipakai tim"
+                  tone="fog"
+                />
               </div>
 
-              {/* KUOTA & PAKET AKTIF */}
-              <div className="card flex flex-col justify-between p-5 lg:col-span-4 space-y-4">
-                <div className="space-y-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-medium text-fog-400">Kuota & Paket Aktif</span>
-                    <span className="rounded-md bg-gold-400/15 px-2 py-0.5 text-xs font-bold text-gold-300">
-                      {PLANS[ws.planId].name}
-                    </span>
+              <div className="grid gap-5 lg:grid-cols-12">
+                {/* HERO: LIVE OFFICE HEARTBEAT */}
+                <div className="card p-5 lg:col-span-8 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-base font-bold text-fog-50">Live Office Heartbeat</h2>
+                        <span className="chip text-[10px] text-mint-400">
+                          <span className="h-1.5 w-1.5 rounded-full bg-mint-400" />
+                          LIVE
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-fog-400">
+                        Pantau tata ruang & zona aktif di Lantai 1 secara langsung.
+                      </p>
+                    </div>
+                    <Link
+                      to={`/studio/${ws.slug}`}
+                      className="btn-ghost h-8 px-3 text-xs hover:border-gold-400/50 hover:text-gold-300"
+                    >
+                      Buka Mapmaker
+                    </Link>
                   </div>
+
+                  {floorMap && <HeartbeatPreview map={floorMap} heartbeat={heartbeat} />}
+                </div>
+
+                {/* KUOTA & PAKET AKTIF */}
+                <div className="card flex flex-col justify-between p-5 lg:col-span-4 space-y-4">
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-fog-400">Kuota & Paket Aktif</span>
+                      <span className="rounded-full border border-gold-400/35 bg-gold-400/15 px-2.5 py-0.5 text-[11px] font-bold text-gold-300">
+                        {PLANS[ws.planId].name}
+                      </span>
+                    </div>
 
                   <QuotaMeter
                     label="Karyawan (Seat)"
@@ -552,6 +565,7 @@ export function WorkspaceDashboard() {
                     </span>
                   </div>
                 </div>
+              </div>
               </div>
             </div>
           )}
@@ -926,15 +940,15 @@ export function WorkspaceDashboard() {
                   return (
                     <div
                       key={pid}
-                      className={`card flex flex-col justify-between p-5 ${
-                        active ? 'border-gold-400 bg-ink-800' : ''
+                      className={`card card-hover flex flex-col justify-between p-5 ${
+                        active ? 'glow-gold bg-ink-800/95' : ''
                       }`}
                     >
                       <div className="space-y-3">
                         <div className="flex items-center justify-between">
                           <h3 className="text-base font-bold text-fog-50">{p.name}</h3>
                           {active && (
-                            <span className="rounded-md bg-gold-400 px-2 py-0.5 text-[11px] font-bold text-ink-950">
+                            <span className="rounded-full bg-gold-400 px-2.5 py-0.5 text-[10px] font-bold text-ink-950">
                               Aktif
                             </span>
                           )}
@@ -989,6 +1003,35 @@ export function WorkspaceDashboard() {
   );
 }
 
+function KpiCard({
+  label,
+  value,
+  sub,
+  tone,
+}: {
+  label: string;
+  value: string;
+  sub: string;
+  tone: 'mint' | 'gold' | 'cyan' | 'fog';
+}) {
+  const accent =
+    tone === 'mint'
+      ? 'text-mint-400'
+      : tone === 'gold'
+        ? 'text-gold-300'
+        : tone === 'cyan'
+          ? 'text-cyan-400'
+          : 'text-fog-50';
+
+  return (
+    <div className="card p-4 space-y-1">
+      <div className="text-[11px] font-medium text-fog-400">{label}</div>
+      <div className={`text-xl font-bold tracking-tight ${accent}`}>{value}</div>
+      <div className="text-[11px] text-fog-500">{sub}</div>
+    </div>
+  );
+}
+
 function HeartbeatPreview({
   map,
   heartbeat,
@@ -1018,9 +1061,37 @@ function HeartbeatPreview({
     drawMapPreview(c, map, liveDots);
   }, [map, heartbeat]);
 
+  const highlightZones = map.zones
+    .filter((z) => z.kind === 'private' || z.kind === 'focus' || z.kind === 'lounge')
+    .slice(0, 3);
+
   return (
-    <div className="overflow-hidden rounded-xl border border-line bg-ink-900">
+    <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-ink-950 shadow-inner">
       <canvas ref={ref} width={880} height={560} className="block w-full aspect-[44/28] pixelated" />
+      {/* Translucent floating zone occupancy pills overlaid cleanly over map edges */}
+      <div className="pointer-events-none absolute inset-x-3 bottom-3 flex flex-wrap gap-2">
+        {highlightZones.map((z) => {
+          const occ = heartbeat?.zoneCounts[z.id] ?? 0;
+          return (
+            <span
+              key={z.id}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/12 bg-ink-900/85 px-2.5 py-1 text-[11px] font-semibold text-fog-50 backdrop-blur-md"
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  z.kind === 'private'
+                    ? 'bg-cyan-400'
+                    : z.kind === 'focus'
+                      ? 'bg-gold-400'
+                      : 'bg-mint-400'
+                }`}
+              />
+              <span>{z.name}</span>
+              <span className="font-mono text-gold-300">{occ}</span>
+            </span>
+          );
+        })}
+      </div>
     </div>
   );
 }

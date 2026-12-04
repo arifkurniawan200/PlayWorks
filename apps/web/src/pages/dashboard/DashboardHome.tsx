@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { PLANS, type WorkspaceSummaryDTO } from '@playworks/shared';
+import { PLANS, createBasicLayout, type MapData, type WorkspaceSummaryDTO } from '@playworks/shared';
 import { api, ApiClientError } from '../../lib/api';
 import { useAuthStore } from '../../lib/auth';
+import { drawMapPreview } from '../../engine/preview';
 import { BrandMark, Modal, PixelAvatarBadge, RoleBadge } from '../../components/ui/Primitives';
 import { IconArrowUpRight, IconLogout, IconPlus } from '../../components/ui/Icons';
 
@@ -16,6 +17,7 @@ export function DashboardHome() {
   const [slug, setSlug] = useState('');
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const defaultMap = useMemo(() => createBasicLayout(), []);
 
   useEffect(() => {
     if (!loaded) {
@@ -64,7 +66,7 @@ export function DashboardHome() {
 
   if (!loaded || !user) {
     return (
-      <div className="flex h-full items-center justify-center bg-ink-900 text-sm text-fog-400">
+      <div className="flex h-full items-center justify-center text-sm text-fog-400">
         Memuat akun...
       </div>
     );
@@ -79,14 +81,14 @@ export function DashboardHome() {
       .replace(/^-+|-+$/g, '');
 
   return (
-    <div className="min-h-full bg-ink-900 text-fog-50">
-      <header className="border-b border-line-soft bg-ink-850/80">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-4">
+    <div className="min-h-full text-fog-50">
+      <header className="sticky top-0 z-20 border-b border-white/6 bg-ink-900/75 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-5xl items-center justify-between px-5 py-3.5">
           <Link to="/">
             <BrandMark />
           </Link>
           <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 rounded-xl border border-line bg-ink-800 px-2.5 py-1.5">
+            <div className="flex items-center gap-2 rounded-xl border border-white/8 bg-white/4 px-2.5 py-1.5">
               <PixelAvatarBadge appearance={user.avatar} size={26} />
               <span className="hidden text-xs font-semibold text-fog-50 sm:inline">{user.name}</span>
             </div>
@@ -105,9 +107,10 @@ export function DashboardHome() {
 
       <main className="mx-auto max-w-5xl px-5 py-10">
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-fog-50">Ruang Kantor Anda</h1>
-            <p className="mt-1 text-sm text-fog-400">
+          <div className="space-y-1">
+            <div className="eyebrow">Workspace Portal</div>
+            <h1 className="text-2xl font-bold text-fog-50 sm:text-3xl">Ruang Kantor Anda</h1>
+            <p className="text-sm text-fog-400">
               Kelola kapasitas karyawan, keamanan tamu, dan masuk ke kantor virtual Anda.
             </p>
           </div>
@@ -118,9 +121,9 @@ export function DashboardHome() {
         </div>
 
         {loadingList ? (
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-5 sm:grid-cols-2">
             {[0, 1].map((i) => (
-              <div key={i} className="card h-40 animate-pulse bg-ink-800/60" />
+              <div key={i} className="card h-64 animate-pulse bg-ink-800/60" />
             ))}
           </div>
         ) : workspaces.length === 0 ? (
@@ -136,33 +139,43 @@ export function DashboardHome() {
             </button>
           </div>
         ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid gap-5 sm:grid-cols-2">
             {workspaces.map((ws) => (
-              <div key={ws.id} className="card flex flex-col justify-between gap-5 p-5">
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-lg font-bold text-fog-50">{ws.name}</h2>
+              <div
+                key={ws.id}
+                className="card card-hover flex flex-col justify-between overflow-hidden"
+              >
+                <div className="relative aspect-[44/28] w-full overflow-hidden border-b border-white/6 bg-ink-950">
+                  <MiniFloorThumb map={defaultMap} />
+                  <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-ink-800 via-transparent to-transparent" />
+                  <div className="absolute right-3 top-3 rounded-full bg-ink-900/85 backdrop-blur-md">
                     <RoleBadge role={ws.myRole} />
-                  </div>
-                  <div className="flex items-center gap-2 text-xs text-fog-400">
-                    <span className="font-mono">/room/{ws.slug}</span>
-                    <span>•</span>
-                    <span className="font-semibold text-gold-300">
-                      Paket {PLANS[ws.planId]?.name ?? ws.planId}
-                    </span>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <Link to={`/room/${ws.slug}`} className="btn-gold flex-1 text-xs">
-                    Masuk Kantor
-                    <IconArrowUpRight size={15} />
-                  </Link>
-                  {(ws.myRole === 'owner' || ws.myRole === 'admin') && (
-                    <Link to={`/dashboard/${ws.slug}`} className="btn-ghost text-xs">
-                      Kelola
+                <div className="space-y-4 p-5">
+                  <div className="space-y-1">
+                    <h2 className="text-lg font-bold text-fog-50">{ws.name}</h2>
+                    <div className="flex items-center gap-2 text-xs text-fog-400">
+                      <span className="font-mono text-fog-300">/room/{ws.slug}</span>
+                      <span>·</span>
+                      <span className="font-semibold text-gold-300">
+                        Paket {PLANS[ws.planId]?.name ?? ws.planId}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <Link to={`/room/${ws.slug}`} className="btn-gold flex-1 text-xs">
+                      Masuk Kantor
+                      <IconArrowUpRight size={15} />
                     </Link>
-                  )}
+                    {(ws.myRole === 'owner' || ws.myRole === 'admin') && (
+                      <Link to={`/dashboard/${ws.slug}`} className="btn-ghost text-xs">
+                        Kelola
+                      </Link>
+                    )}
+                  </div>
                 </div>
               </div>
             ))}
@@ -173,7 +186,7 @@ export function DashboardHome() {
       <Modal open={createOpen} title="Buat Kantor Baru" onClose={() => setCreateOpen(false)}>
         <form onSubmit={handleCreate} className="space-y-4">
           <div>
-            <label className="mb-1 block text-xs font-medium text-fog-400">Nama Kantor</label>
+            <label className="mb-1.5 block text-xs font-medium text-fog-400">Nama Kantor</label>
             <input
               required
               minLength={2}
@@ -185,7 +198,7 @@ export function DashboardHome() {
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-medium text-fog-400">
+            <label className="mb-1.5 block text-xs font-medium text-fog-400">
               Slug URL (opsional)
             </label>
             <input
@@ -194,8 +207,8 @@ export function DashboardHome() {
               placeholder={slugPreview || 'kantor-pusat'}
               className="input font-mono text-xs"
             />
-            <p className="mt-1 text-[11px] text-fog-500">
-              Tautan masuk: /room/{slugPreview || 'kantor-anda'}
+            <p className="mt-1.5 text-[11px] text-fog-500">
+              Tautan masuk: <span className="text-gold-300">/room/{slugPreview || 'kantor-anda'}</span>
             </p>
           </div>
           {error && (
@@ -214,5 +227,20 @@ export function DashboardHome() {
         </form>
       </Modal>
     </div>
+  );
+}
+
+function MiniFloorThumb({ map }: { map: MapData }) {
+  const ref = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    if (ref.current) drawMapPreview(ref.current, map, []);
+  }, [map]);
+  return (
+    <canvas
+      ref={ref}
+      width={660}
+      height={420}
+      className="pixelated block h-full w-full opacity-95"
+    />
   );
 }

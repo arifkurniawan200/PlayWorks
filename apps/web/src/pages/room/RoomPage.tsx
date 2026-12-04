@@ -863,22 +863,29 @@ export function RoomPage() {
 
   if (!identity || !mapData) {
     return (
-      <div className="flex min-h-full items-center justify-center bg-ink-900 p-4">
-        <div className="island w-full max-w-lg p-6 sm:p-8 space-y-6">
+      <div className="relative flex min-h-full items-center justify-center overflow-hidden p-4">
+        <div className="pointer-events-none absolute inset-0 grid-backdrop opacity-50" />
+        <div className="island relative w-full max-w-xl p-6 sm:p-8 space-y-6 animate-fade-up">
           <div className="flex items-center justify-between">
             <BrandMark />
-            <Link to="/" className="text-xs text-fog-400 hover:text-fog-50">
+            <Link to="/" className="btn-ghost h-8 px-3 text-xs">
               ← Beranda
             </Link>
           </div>
 
-          <div>
-            <div className="text-xs font-semibold uppercase tracking-wider text-gold-400">
-              Masuk Kantor Virtual
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2">
+              <span className="eyebrow">Masuk Kantor Virtual</span>
+              <span className="chip text-[10px]">
+                <span className="h-1.5 w-1.5 rounded-full bg-mint-400" />
+                LiveKit Spatial Audio
+              </span>
             </div>
-            <h1 className="mt-1 text-2xl font-bold text-fog-50">{roomInfo.name}</h1>
-            <p className="mt-1 text-xs text-fog-400">
-              Pilih karakter pixel-art Anda lalu masuk ke ruang kerja.
+            <h1 className="text-2xl font-bold tracking-tight text-fog-50 sm:text-3xl">
+              {roomInfo.name}
+            </h1>
+            <p className="text-xs text-fog-400">
+              Sesuaikan karakter 16-bit Anda sebelum melangkah ke ruang kerja bersama tim.
             </p>
           </div>
 
@@ -887,7 +894,9 @@ export function RoomPage() {
           {roomInfo.allowGuests ? (
             <form onSubmit={handleGuestJoin} className="space-y-3">
               <div>
-                <label className="mb-1 block text-xs font-medium text-fog-400">Nama Tampilan</label>
+                <label className="mb-1.5 block text-xs font-medium text-fog-400">
+                  Nama Tampilan
+                </label>
                 <input
                   required
                   minLength={2}
@@ -901,7 +910,7 @@ export function RoomPage() {
 
               {roomInfo.requiresPassword && (
                 <div>
-                  <label className="mb-1 block text-xs font-medium text-fog-400">
+                  <label className="mb-1.5 block text-xs font-medium text-fog-400">
                     Password Ruangan
                   </label>
                   <input
@@ -921,8 +930,8 @@ export function RoomPage() {
                 </div>
               )}
 
-              <button type="submit" disabled={joining} className="btn-gold w-full">
-                {joining ? 'Memasuki Kantor...' : 'Masuk sebagai Tamu (Tanpa Login)'}
+              <button type="submit" disabled={joining} className="btn-gold h-11 w-full">
+                {joining ? 'Memasuki Kantor...' : 'Masuk ke Ruang Kantor'}
               </button>
             </form>
           ) : (
@@ -932,9 +941,9 @@ export function RoomPage() {
           )}
 
           <div className="flex items-center gap-3">
-            <div className="h-px flex-1 bg-line" />
-            <span className="text-[11px] text-fog-500">atau anggota kantor</span>
-            <div className="h-px flex-1 bg-line" />
+            <div className="h-px flex-1 bg-white/8" />
+            <span className="text-[11px] text-fog-500">atau masuk sebagai anggota</span>
+            <div className="h-px flex-1 bg-white/8" />
           </div>
 
           <div className="flex gap-2">
@@ -954,7 +963,7 @@ export function RoomPage() {
   }
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-ink-900">
+    <div className="relative h-full w-full overflow-hidden bg-ink-950">
       <canvas ref={canvasRef} className="block h-full w-full cursor-pointer pixelated" />
       <MediaOverlay videos={videos} />
       <OfficeHud
@@ -962,6 +971,7 @@ export function RoomPage() {
         workspaceName={roomInfo.name}
         floors={floors}
         zones={mapData.zones}
+        mapData={mapData}
         localUser={{ name: identity.name, avatar: identity.avatar }}
         role={identity.role}
         avatarScreenPos={avatarScreenPos}

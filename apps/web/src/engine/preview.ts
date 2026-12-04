@@ -1,5 +1,5 @@
-import { TILE_SIZE, tileIndex, type MapData } from '@playworks/shared';
-import { getAtlas, getObjectSprite } from './assets';
+import { TILE_SIZE, type MapData } from '@playworks/shared';
+import { getAtlas, getObjectSprite, paintMapBase } from './assets';
 import { OBJECT_CATALOG } from './catalog';
 
 export interface PreviewDot {
@@ -38,17 +38,8 @@ export function drawMapPreview(
   ctx.scale(scale, scale);
   ctx.imageSmoothingEnabled = false;
 
-  // Floor & walls
-  for (let y = 0; y < map.height; y++) {
-    for (let x = 0; x < map.width; x++) {
-      const mat = map.floor[tileIndex(map, x, y)];
-      ctx.drawImage(atlas.floors[mat], x * TILE_SIZE, y * TILE_SIZE);
-      const wall = map.walls[tileIndex(map, x, y)];
-      if (wall !== 'none') {
-        ctx.drawImage(atlas.walls[wall], x * TILE_SIZE, y * TILE_SIZE);
-      }
-    }
-  }
+  // Floor, walls, ambient occlusion & flat objects
+  paintMapBase(ctx, map, atlas, { flatObjects: false });
 
   // Subtle zone highlights
   for (const z of map.zones) {
