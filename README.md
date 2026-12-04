@@ -125,8 +125,7 @@ PlayWorks/
 ## Cara Menjalankan (Quick Start)
 
 ### Prasyarat
-- **Node.js 22+** dan **npm**
-- **Docker** (opsional — hanya diperlukan untuk menjalankan LiveKit SFU lokal bagi fitur Mic/Kamera/Screen Share)
+- **Node.js 22+** dan **npm** (tanpa Python, tanpa C++ Build Tools, dan **tanpa wajib Docker**!)
 
 ### 1. Instalasi & Konfigurasi
 ```bash
@@ -140,12 +139,15 @@ npm install
 
 ### 2. Menjalankan Aplikasi (Development)
 ```bash
-# Opsional: nyalakan LiveKit SFU lokal untuk audio/video/screen-share real-time
-npm run livekit
-
 # Jalankan backend (:8787) dan frontend Vite (:5173) bersamaan
 npm run dev
+
+# Opsional (terminal terpisah): nyalakan LiveKit SFU lokal untuk Mic/Kamera/Screen Share
+# Tidak butuh Docker — otomatis mengunduh & menjalankan binary Go ringan livekit-server!
+npm run livekit
 ```
+*(Alternatif tanpa menjalankan server LiveKit lokal: daftar gratis di [LiveKit Cloud](https://cloud.livekit.io) lalu isi `LIVEKIT_URL`, `LIVEKIT_API_KEY`, dan `LIVEKIT_API_SECRET` di `.env`.)*
+
 Buka `http://localhost:5173` di browser Anda.
 
 ### 3. Build & Jalankan Produksi (Single Process)

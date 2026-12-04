@@ -15,7 +15,7 @@
     "build": "npm run build --workspace @playworks/web",
     "start": "node scripts/start.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "livekit": "docker compose up -d livekit"
+    "livekit": "node scripts/livekit.mjs"
   },
   "engines": {
     "node": ">=22"
