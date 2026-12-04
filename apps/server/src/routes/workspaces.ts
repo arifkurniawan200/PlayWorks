@@ -56,13 +56,13 @@ const changePlanSchema = z.object({
   planId: z.enum(['starter', 'pro', 'business']),
 });
 
-function allocateUniqueSlug(desired: string): string {
-  const existing = db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, desired)).get();
+async function allocateUniqueSlug(desired: string): Promise<string> {
+  const existing = await db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, desired)).get();
   if (!existing) return desired;
   for (let i = 0; i < 6; i++) {
     const suffix = randomCode(2).toLowerCase().replace(/[^a-z0-9]/g, 'x').slice(0, 4);
     const candidate = `${desired.slice(0, 35)}-${suffix}`;
-    const taken = db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, candidate)).get();
+    const taken = await db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, candidate)).get();
     if (!taken) return candidate;
   }
   throw new HttpApiError(409, 'CONFLICT', 'Slug kantor sudah digunakan.');
@@ -71,7 +71,7 @@ function allocateUniqueSlug(desired: string): string {
 export const workspaceRoutes = new Hono()
   .get('/', async (c) => {
     const user = await requireUser(c);
-    const rows = db
+    const rows = await db
       .select({
         workspace: workspaces,
         role: workspaceMembers.role,
@@ -95,71 +95,65 @@ export const workspaceRoutes = new Hono()
 
     const desiredSlug = parsed.data.slug ?? slugify(parsed.data.name);
     if (parsed.data.slug) {
-      const taken = db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, desiredSlug)).get();
+      const taken = await db.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.slug, desiredSlug)).get();
       if (taken) {
         throw new HttpApiError(409, 'CONFLICT', `Slug "${desiredSlug}" sudah dipakai kantor lain.`);
       }
     }
-    const slug = allocateUniqueSlug(desiredSlug);
+    const slug = await allocateUniqueSlug(desiredSlug);
     const workspaceId = randomId();
     const now = new Date().toISOString();
 
-    db.insert(workspaces)
-      .values({
-        id: workspaceId,
-        slug,
-        name: parsed.data.name,
-        ownerId: user.id,
-        planId: 'starter',
-        customSeatLimit: null,
-        allowGuests: true,
-        guestCheckinEnabled: false,
-        passwordHash: null,
-        allowedDomainsJson: '[]',
-        createdAt: now,
-      })
-      .run();
+    await db.insert(workspaces).values({
+      id: workspaceId,
+      slug,
+      name: parsed.data.name,
+      ownerId: user.id,
+      planId: 'starter',
+      customSeatLimit: null,
+      allowGuests: true,
+      guestCheckinEnabled: false,
+      passwordHash: null,
+      allowedDomainsJson: '[]',
+      createdAt: now,
+    });
 
-    db.insert(workspaceMembers)
-      .values({
-        workspaceId,
-        userId: user.id,
-        role: 'owner',
-        deskLabel: null,
-        joinedAt: now,
-      })
-      .run();
+    await db.insert(workspaceMembers).values({
+      workspaceId,
+      userId: user.id,
+      role: 'owner',
+      deskLabel: null,
+      joinedAt: now,
+    });
 
-    db.insert(floors)
-      .values({
-        id: randomId(),
-        workspaceId,
-        floorIndex: 0,
-        name: 'Lt. 1',
-        mapDataJson: JSON.stringify(createBasicLayout()),
-        updatedAt: now,
-      })
-      .run();
+    await db.insert(floors).values({
+      id: randomId(),
+      workspaceId,
+      floorIndex: 0,
+      name: 'Lt. 1',
+      mapDataJson: JSON.stringify(createBasicLayout()),
+      updatedAt: now,
+    });
 
-    const ws = db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get()!;
-    return c.json({ workspace: toWorkspaceDetail(ws, 'owner') }, 201);
+    const ws = (await db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).get())!;
+    return c.json({ workspace: await toWorkspaceDetail(ws, 'owner') }, 201);
   })
   .get('/:slug', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    const role = requireWorkspaceRole(ws.id, user.id);
-    return c.json({ workspace: toWorkspaceDetail(ws, role) });
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    const role = await requireWorkspaceRole(ws.id, user.id);
+    return c.json({ workspace: await toWorkspaceDetail(ws, role) });
   })
   .get('/:slug/heartbeat', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
     return c.json(presenceStore.getHeartbeat(ws.id));
   })
   .patch('/:slug', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    const role = requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    const role = await requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
 
     const raw = await c.req.json().catch(() => null);
     const parsed = updateWorkspaceSchema.safeParse(raw);
@@ -167,7 +161,7 @@ export const workspaceRoutes = new Hono()
       throw new HttpApiError(422, 'VALIDATION', 'Pengaturan kantor tidak valid.', parsed.error.flatten());
     }
 
-    const { limits, usage } = computeWorkspaceUsage(ws);
+    const { limits, usage } = await computeWorkspaceUsage(ws);
     const updates: Partial<typeof workspaces.$inferInsert> = {};
 
     if (parsed.data.name !== undefined) updates.name = parsed.data.name;
@@ -223,23 +217,23 @@ export const workspaceRoutes = new Hono()
     }
 
     if (Object.keys(updates).length > 0) {
-      db.update(workspaces).set(updates).where(eq(workspaces.id, ws.id)).run();
+      await db.update(workspaces).set(updates).where(eq(workspaces.id, ws.id));
     }
 
-    const fresh = db.select().from(workspaces).where(eq(workspaces.id, ws.id)).get()!;
-    return c.json({ workspace: toWorkspaceDetail(fresh, role) });
+    const fresh = (await db.select().from(workspaces).where(eq(workspaces.id, ws.id)).get())!;
+    return c.json({ workspace: await toWorkspaceDetail(fresh, role) });
   })
   .delete('/:slug', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, ['owner']);
-    db.delete(workspaces).where(eq(workspaces.id, ws.id)).run();
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, ['owner']);
+    await db.delete(workspaces).where(eq(workspaces.id, ws.id));
     return c.body(null, 204);
   })
   .post('/:slug/plan', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, ['owner']);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, ['owner']);
 
     if (config.isProduction) {
       throw new HttpApiError(403, 'FEATURE_LOCKED', 'Payment gateway belum aktif.', {
@@ -255,8 +249,8 @@ export const workspaceRoutes = new Hono()
     }
 
     const targetPlanId: PlanId = parsed.data.planId;
-    const newLimits = getPlanLimits(targetPlanId);
-    const { usage } = computeWorkspaceUsage(ws);
+    const newLimits = await getPlanLimits(targetPlanId);
+    const { usage } = await computeWorkspaceUsage(ws);
 
     if (newLimits.maxMembers !== null && usage.members > newLimits.maxMembers) {
       throw new HttpApiError(
@@ -288,16 +282,16 @@ export const workspaceRoutes = new Hono()
         ? Math.min(ws.customSeatLimit, newLimits.maxMembers)
         : ws.customSeatLimit;
 
-    db.update(workspaces)
+    await db
+      .update(workspaces)
       .set({
         planId: targetPlanId,
         customSeatLimit: nextSeatLimit,
         guestCheckinEnabled: newLimits.guestCheckinApproval ? ws.guestCheckinEnabled : false,
         allowedDomainsJson: newLimits.domainWhitelist ? ws.allowedDomainsJson : '[]',
       })
-      .where(eq(workspaces.id, ws.id))
-      .run();
+      .where(eq(workspaces.id, ws.id));
 
-    const fresh = db.select().from(workspaces).where(eq(workspaces.id, ws.id)).get()!;
-    return c.json({ workspace: toWorkspaceDetail(fresh, 'owner') });
+    const fresh = (await db.select().from(workspaces).where(eq(workspaces.id, ws.id)).get())!;
+    return c.json({ workspace: await toWorkspaceDetail(fresh, 'owner') });
   });

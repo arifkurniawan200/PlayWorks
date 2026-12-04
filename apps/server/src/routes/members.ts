@@ -51,10 +51,10 @@ function toInviteDTO(row: typeof invites.$inferSelect): InviteDTO {
 export const memberRoutes = new Hono()
   .get('/:slug/members', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
 
-    const rows = db
+    const rows = await db
       .select({
         member: workspaceMembers,
         user: users,
@@ -80,11 +80,11 @@ export const memberRoutes = new Hono()
   })
   .patch('/:slug/members/:userId', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
 
     const targetUserId = c.req.param('userId');
-    const target = db
+    const target = await db
       .select({ member: workspaceMembers, user: users })
       .from(workspaceMembers)
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
@@ -110,18 +110,18 @@ export const memberRoutes = new Hono()
     if (parsed.data.deskLabel !== undefined) updates.deskLabel = parsed.data.deskLabel;
 
     if (Object.keys(updates).length > 0) {
-      db.update(workspaceMembers)
+      await db
+        .update(workspaceMembers)
         .set(updates)
-        .where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.userId, targetUserId)))
-        .run();
+        .where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.userId, targetUserId)));
     }
 
-    const fresh = db
+    const fresh = (await db
       .select({ member: workspaceMembers, user: users })
       .from(workspaceMembers)
       .innerJoin(users, eq(users.id, workspaceMembers.userId))
       .where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.userId, targetUserId)))
-      .get()!;
+      .get())!;
 
     const dto: MemberDTO = {
       userId: fresh.user.id,
@@ -138,11 +138,11 @@ export const memberRoutes = new Hono()
   })
   .delete('/:slug/members/:userId', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
 
     const targetUserId = c.req.param('userId');
-    const targetRole = getMemberRole(ws.id, targetUserId);
+    const targetRole = await getMemberRole(ws.id, targetUserId);
     if (!targetRole) {
       throw new HttpApiError(404, 'NOT_FOUND', 'Anggota tidak ditemukan.');
     }
@@ -150,23 +150,23 @@ export const memberRoutes = new Hono()
       throw new HttpApiError(403, 'FORBIDDEN', 'Owner tidak dapat dihapus dari kantor.');
     }
 
-    db.delete(workspaceMembers)
-      .where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.userId, targetUserId)))
-      .run();
+    await db
+      .delete(workspaceMembers)
+      .where(and(eq(workspaceMembers.workspaceId, ws.id), eq(workspaceMembers.userId, targetUserId)));
     return c.body(null, 204);
   })
   .get('/:slug/invites', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
 
-    const rows = db.select().from(invites).where(eq(invites.workspaceId, ws.id)).all();
+    const rows = await db.select().from(invites).where(eq(invites.workspaceId, ws.id)).all();
     return c.json({ invites: rows.map(toInviteDTO) });
   })
   .post('/:slug/invites', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
 
     const raw = await c.req.json().catch(() => ({}));
     const parsed = createInviteSchema.safeParse(raw ?? {});
@@ -181,32 +181,30 @@ export const memberRoutes = new Hono()
         ? new Date(Date.now() + parsed.data.expiresInHours * 3600_000).toISOString()
         : null;
 
-    db.insert(invites)
-      .values({
-        id,
-        workspaceId: ws.id,
-        code,
-        role: parsed.data.role,
-        expiresAt,
-        maxUses: parsed.data.maxUses ?? null,
-        uses: 0,
-        createdBy: user.id,
-        createdAt: new Date().toISOString(),
-      })
-      .run();
+    await db.insert(invites).values({
+      id,
+      workspaceId: ws.id,
+      code,
+      role: parsed.data.role,
+      expiresAt,
+      maxUses: parsed.data.maxUses ?? null,
+      uses: 0,
+      createdBy: user.id,
+      createdAt: new Date().toISOString(),
+    });
 
-    const row = db.select().from(invites).where(eq(invites.id, id)).get()!;
+    const row = (await db.select().from(invites).where(eq(invites.id, id)).get())!;
     return c.json({ invite: toInviteDTO(row) }, 201);
   })
   .delete('/:slug/invites/:inviteId', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
 
     const inviteId = c.req.param('inviteId');
-    db.delete(invites)
-      .where(and(eq(invites.workspaceId, ws.id), eq(invites.id, inviteId)))
-      .run();
+    await db
+      .delete(invites)
+      .where(and(eq(invites.workspaceId, ws.id), eq(invites.id, inviteId)));
     return c.body(null, 204);
   });
 
@@ -214,7 +212,7 @@ export const inviteAcceptRoutes = new Hono().post('/:code/accept', async (c) => 
   const user = await requireUser(c);
   const code = c.req.param('code');
 
-  const inv = db.select().from(invites).where(eq(invites.code, code)).get();
+  const inv = await db.select().from(invites).where(eq(invites.code, code)).get();
   if (!inv) {
     throw new HttpApiError(404, 'NOT_FOUND', 'Link undangan tidak ditemukan atau sudah dicabut.');
   }
@@ -225,40 +223,38 @@ export const inviteAcceptRoutes = new Hono().post('/:code/accept', async (c) => 
     throw new HttpApiError(409, 'CONFLICT', 'Link undangan sudah mencapai batas penggunaan.');
   }
 
-  const ws = db.select().from(workspaces).where(eq(workspaces.id, inv.workspaceId)).get();
+  const ws = await db.select().from(workspaces).where(eq(workspaces.id, inv.workspaceId)).get();
   if (!ws) {
     throw new HttpApiError(404, 'NOT_FOUND', 'Kantor tidak ditemukan.');
   }
 
-  const existingRole = getMemberRole(ws.id, user.id);
+  const existingRole = await getMemberRole(ws.id, user.id);
   if (existingRole) {
     return c.json({ workspace: toWorkspaceSummary(ws, existingRole) });
   }
 
   assertEmailDomainAllowed(parseAllowedDomains(ws.allowedDomainsJson), user.email);
 
-  const memberCountRow = db
+  const memberCountRow = await db
     .select({ total: count() })
     .from(workspaceMembers)
     .where(eq(workspaceMembers.workspaceId, ws.id))
     .get();
-  const limits = getPlanLimits(ws.planId);
+  const limits = await getPlanLimits(ws.planId);
   assertSeatQuota(limits, ws.customSeatLimit, Number(memberCountRow?.total ?? 0), 1);
 
-  db.insert(workspaceMembers)
-    .values({
-      workspaceId: ws.id,
-      userId: user.id,
-      role: inv.role,
-      deskLabel: null,
-      joinedAt: new Date().toISOString(),
-    })
-    .run();
+  await db.insert(workspaceMembers).values({
+    workspaceId: ws.id,
+    userId: user.id,
+    role: inv.role,
+    deskLabel: null,
+    joinedAt: new Date().toISOString(),
+  });
 
-  db.update(invites)
+  await db
+    .update(invites)
     .set({ uses: inv.uses + 1 })
-    .where(eq(invites.id, inv.id))
-    .run();
+    .where(eq(invites.id, inv.id));
 
   return c.json({ workspace: toWorkspaceSummary(ws, inv.role as Role) });
 });

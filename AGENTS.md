@@ -4,7 +4,7 @@ Panduan cepat bagi developer maupun AI coding agent yang bekerja di repositori *
 
 ## Arsitektur Monorepo
 - `packages/shared` (`@playworks/shared`) — Single source of truth untuk kontrak API (`api.ts`), skema paket SaaS & kuota (`plans.ts`), format peta JSON (`map.ts`), template `Basic Layout` (`basicLayout.ts`), dan protokol WebSocket (`ws.ts`).
-- `apps/server` (`@playworks/server`) — Monolith ringan berbasis **Hono** + native **`ws`** + **SQLite (`better-sqlite3`)** + **Drizzle ORM** + **Arctic** (Google OAuth 2.0) + **`livekit-server-sdk` v2**.
+- `apps/server` (`@playworks/server`) — Monolith ringan berbasis **Hono** + native **`ws`** + **SQLite (`@libsql/client`, zero node-gyp)** + **Drizzle ORM** + **Arctic** (Google OAuth 2.0) + **`livekit-server-sdk` v2**.
 - `apps/web` (`@playworks/web`) — **React 19** + **Vite** + **Tailwind CSS v4** + **Zustand** + **Custom HTML5 Canvas 2D Pixel-Art Engine** (`src/engine/*`) + **LiveKit Client SDK** (lazy-loaded).
 
 ## Perintah Penting

@@ -1,25 +1,35 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import Database from 'better-sqlite3';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
+import { pathToFileURL } from 'node:url';
+import { createClient } from '@libsql/client';
+import { drizzle } from 'drizzle-orm/libsql';
 import { PLAN_ORDER, PLANS } from '@playworks/shared';
 import { config } from '../config';
 import * as schema from './schema';
 
-fs.mkdirSync(path.dirname(config.databasePath), { recursive: true });
+function resolveLibsqlUrl(): string {
+  const customUrl = (process.env.DATABASE_URL ?? '').trim();
+  if (customUrl) return customUrl;
+  fs.mkdirSync(path.dirname(config.databasePath), { recursive: true });
+  return pathToFileURL(config.databasePath).href;
+}
 
-export const sqlite = new Database(config.databasePath);
-sqlite.pragma('journal_mode = WAL');
-sqlite.pragma('foreign_keys = ON');
+export const client = createClient({
+  url: resolveLibsqlUrl(),
+  authToken: process.env.DATABASE_AUTH_TOKEN || undefined,
+});
 
-export const db = drizzle(sqlite, { schema });
+export const db = drizzle(client, { schema });
 
 /**
  * Ensures tables exist (idempotent DDL matching schema.ts & drizzle migrations)
  * and seeds/upserts the `plans` table from `@playworks/shared`.
  */
-export function initDatabase(): void {
-  sqlite.exec(`
+export async function initDatabase(): Promise<void> {
+  await client.execute('PRAGMA foreign_keys = ON');
+  await client.execute('PRAGMA journal_mode = WAL').catch(() => {});
+
+  await client.executeMultiple(`
     CREATE TABLE IF NOT EXISTS plans (
       id TEXT PRIMARY KEY NOT NULL,
       name TEXT NOT NULL,
@@ -96,7 +106,8 @@ export function initDatabase(): void {
 
   for (const planId of PLAN_ORDER) {
     const plan = PLANS[planId];
-    db.insert(schema.plans)
+    await db
+      .insert(schema.plans)
       .values({
         id: plan.id,
         name: plan.name,
@@ -112,7 +123,6 @@ export function initDatabase(): void {
           priceMonthlyIdr: plan.priceMonthlyIdr,
           limitsJson: JSON.stringify(plan.limits),
         },
-      })
-      .run();
+      });
   }
 }

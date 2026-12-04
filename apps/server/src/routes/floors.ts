@@ -147,24 +147,32 @@ function toFloorDTO(row: typeof floors.$inferSelect): FloorDTO {
   };
 }
 
-async function requireMemberOrGuest(c: Parameters<typeof getCurrentUser>[0], slug: string, workspaceId: string) {
+async function requireMemberOrGuest(
+  c: Parameters<typeof getCurrentUser>[0],
+  slug: string,
+  workspaceId: string,
+) {
   const user = await getCurrentUser(c);
   if (user) {
-    const role = getMemberRole(workspaceId, user.id);
+    const role = await getMemberRole(workspaceId, user.id);
     if (role) return { kind: 'member' as const, role, user };
   }
   const guest = await getGuestSession(c, slug, workspaceId);
   if (guest) return { kind: 'guest' as const, guest };
-  throw new HttpApiError(401, 'UNAUTHORIZED', 'Anda harus menjadi anggota atau tamu terdaftar untuk mengakses peta ini.');
+  throw new HttpApiError(
+    401,
+    'UNAUTHORIZED',
+    'Anda harus menjadi anggota atau tamu terdaftar untuk mengakses peta ini.',
+  );
 }
 
 export const floorRoutes = new Hono()
   .get('/:slug/floors', async (c) => {
     const slug = c.req.param('slug');
-    const ws = getWorkspaceBySlugOrThrow(slug);
+    const ws = await getWorkspaceBySlugOrThrow(slug);
     await requireMemberOrGuest(c, slug, ws.id);
 
-    const rows = db
+    const rows = await db
       .select()
       .from(floors)
       .where(eq(floors.workspaceId, ws.id))
@@ -175,7 +183,7 @@ export const floorRoutes = new Hono()
   })
   .get('/:slug/floors/:floorIndex', async (c) => {
     const slug = c.req.param('slug');
-    const ws = getWorkspaceBySlugOrThrow(slug);
+    const ws = await getWorkspaceBySlugOrThrow(slug);
     await requireMemberOrGuest(c, slug, ws.id);
 
     const idx = Number(c.req.param('floorIndex'));
@@ -183,7 +191,7 @@ export const floorRoutes = new Hono()
       throw new HttpApiError(422, 'VALIDATION', 'floorIndex tidak valid.');
     }
 
-    const row = db
+    const row = await db
       .select()
       .from(floors)
       .where(and(eq(floors.workspaceId, ws.id), eq(floors.floorIndex, idx)))
@@ -201,8 +209,8 @@ export const floorRoutes = new Hono()
   })
   .post('/:slug/floors', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, DASHBOARD_ROLES);
 
     const raw = await c.req.json().catch(() => null);
     const parsed = createFloorSchema.safeParse(raw);
@@ -210,14 +218,14 @@ export const floorRoutes = new Hono()
       throw new HttpApiError(422, 'VALIDATION', 'Nama lantai tidak valid.', parsed.error.flatten());
     }
 
-    const existing = db
+    const existing = await db
       .select()
       .from(floors)
       .where(eq(floors.workspaceId, ws.id))
       .orderBy(asc(floors.floorIndex))
       .all();
 
-    const limits = getPlanLimits(ws.planId);
+    const limits = await getPlanLimits(ws.planId);
     assertQuota(
       limits,
       'maxFloors',
@@ -229,7 +237,6 @@ export const floorRoutes = new Hono()
     const nextIndex = existing.length > 0 ? existing[existing.length - 1].floorIndex + 1 : 0;
     const baseMap = createBasicLayout();
 
-    // Check total private zones across workspace including new floor
     let existingPrivate = 0;
     for (const f of existing) {
       try {
@@ -240,7 +247,6 @@ export const floorRoutes = new Hono()
     }
     const newPrivate = countPrivateZones(baseMap);
     if (limits.maxPrivateZones !== null && existingPrivate + newPrivate > limits.maxPrivateZones) {
-      // Strip extra private zones from newly seeded floor so floor creation succeeds cleanly
       let remaining = Math.max(0, limits.maxPrivateZones - existingPrivate);
       baseMap.zones = baseMap.zones.filter((z) => {
         if (z.kind !== 'private') return true;
@@ -254,31 +260,29 @@ export const floorRoutes = new Hono()
 
     const id = randomId();
     const now = new Date().toISOString();
-    db.insert(floors)
-      .values({
-        id,
-        workspaceId: ws.id,
-        floorIndex: nextIndex,
-        name: parsed.data.name,
-        mapDataJson: JSON.stringify(baseMap),
-        updatedAt: now,
-      })
-      .run();
+    await db.insert(floors).values({
+      id,
+      workspaceId: ws.id,
+      floorIndex: nextIndex,
+      name: parsed.data.name,
+      mapDataJson: JSON.stringify(baseMap),
+      updatedAt: now,
+    });
 
-    const row = db.select().from(floors).where(eq(floors.id, id)).get()!;
+    const row = (await db.select().from(floors).where(eq(floors.id, id)).get())!;
     return c.json({ floor: toFloorDTO(row) }, 201);
   })
   .put('/:slug/floors/:floorIndex', async (c) => {
     const user = await requireUser(c);
-    const ws = getWorkspaceBySlugOrThrow(c.req.param('slug'));
-    requireWorkspaceRole(ws.id, user.id, MAPMAKER_ROLES);
+    const ws = await getWorkspaceBySlugOrThrow(c.req.param('slug'));
+    await requireWorkspaceRole(ws.id, user.id, MAPMAKER_ROLES);
 
     const idx = Number(c.req.param('floorIndex'));
     if (!Number.isInteger(idx) || idx < 0) {
       throw new HttpApiError(422, 'VALIDATION', 'floorIndex tidak valid.');
     }
 
-    const row = db
+    const row = await db
       .select()
       .from(floors)
       .where(and(eq(floors.workspaceId, ws.id), eq(floors.floorIndex, idx)))
@@ -294,13 +298,10 @@ export const floorRoutes = new Hono()
       throw new HttpApiError(422, 'VALIDATION', 'Data peta tidak valid.', parsed.error.flatten());
     }
 
-    const limits = getPlanLimits(ws.planId);
-    const otherFloors = db
-      .select()
-      .from(floors)
-      .where(eq(floors.workspaceId, ws.id))
-      .all()
-      .filter((f) => f.id !== row.id);
+    const limits = await getPlanLimits(ws.planId);
+    const otherFloors = (
+      await db.select().from(floors).where(eq(floors.workspaceId, ws.id)).all()
+    ).filter((f) => f.id !== row.id);
 
     let otherPrivate = 0;
     for (const f of otherFloors) {
@@ -321,16 +322,16 @@ export const floorRoutes = new Hono()
     );
 
     const now = new Date().toISOString();
-    db.update(floors)
+    await db
+      .update(floors)
       .set({
         name: parsed.data.name ?? row.name,
         mapDataJson: JSON.stringify(parsed.data.map),
         updatedAt: now,
       })
-      .where(eq(floors.id, row.id))
-      .run();
+      .where(eq(floors.id, row.id));
 
-    const fresh = db.select().from(floors).where(eq(floors.id, row.id)).get()!;
+    const fresh = (await db.select().from(floors).where(eq(floors.id, row.id)).get())!;
     presenceStore.broadcastFloor(ws.id, idx, {
       type: 'map_updated',
       floorIndex: idx,

@@ -139,7 +139,7 @@ export function attachWebSocketServer(server: Server): WebSocketServer {
         return;
       }
 
-      const wsRow = db.select().from(workspaces).where(eq(workspaces.slug, slug)).get();
+      const wsRow = await db.select().from(workspaces).where(eq(workspaces.slug, slug)).get();
       if (!wsRow) {
         socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
         socket.destroy();
@@ -151,8 +151,10 @@ export function attachWebSocketServer(server: Server): WebSocketServer {
 
       const userId = await getUserIdFromToken(cookies[SESSION_COOKIE]);
       if (userId) {
-        const role = getMemberRole(wsRow.id, userId);
-        const userRow = role ? db.select().from(users).where(eq(users.id, userId)).get() : null;
+        const role = await getMemberRole(wsRow.id, userId);
+        const userRow = role
+          ? await db.select().from(users).where(eq(users.id, userId)).get()
+          : null;
         if (role && userRow) {
           initialPeer = {
             actorId: userRow.id,
@@ -202,7 +204,7 @@ export function attachWebSocketServer(server: Server): WebSocketServer {
       }
 
       // Enforce concurrent user quota on new unique actors
-      const limits = getPlanLimits(wsRow.planId);
+      const limits = await getPlanLimits(wsRow.planId);
       const counts = presenceStore.getWorkspaceCounts(wsRow.id);
       const alreadyConnected = presenceStore.hasOtherConnectionForActor(wsRow.id, initialPeer.actorId);
       if (!alreadyConnected && !withinQuota(limits, 'maxConcurrentUsers', counts.onlineUsers, 1)) {

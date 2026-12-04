@@ -13,8 +13,8 @@ import { db } from './db';
 import { plans } from './db/schema';
 import { HttpApiError } from './lib/errors';
 
-export function getPlanLimits(planId: string): PlanLimits {
-  const row = db.select().from(plans).where(eq(plans.id, planId)).get();
+export async function getPlanLimits(planId: string): Promise<PlanLimits> {
+  const row = await db.select().from(plans).where(eq(plans.id, planId)).get();
   if (row) {
     try {
       return JSON.parse(row.limitsJson) as PlanLimits;

@@ -9,11 +9,11 @@
     "apps/*"
   ],
   "scripts": {
-    "dev": "npm run dev --workspace @playworks/server & npm run dev --workspace @playworks/web & wait",
+    "dev": "node scripts/dev.mjs",
     "dev:server": "npm run dev --workspace @playworks/server",
     "dev:web": "npm run dev --workspace @playworks/web",
     "build": "npm run build --workspace @playworks/web",
-    "start": "npm run start --workspace @playworks/server",
+    "start": "node scripts/start.mjs",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "livekit": "docker compose up -d livekit"
   },
@@ -24,7 +24,6 @@
     "typescript": "^7.0.2"
   },
   "allowScripts": {
-    "better-sqlite3@13.2.0": true,
     "esbuild@0.25.12": true,
     "esbuild@0.18.20": true,
     "esbuild@0.28.2": true

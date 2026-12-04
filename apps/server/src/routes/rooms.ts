@@ -46,12 +46,12 @@ const livekitTokenSchema = z.object({
 export const roomRoutes = new Hono()
   .get('/:slug', async (c) => {
     const slug = c.req.param('slug');
-    const ws = getWorkspaceBySlugOrThrow(slug);
+    const ws = await getWorkspaceBySlugOrThrow(slug);
 
     let me: RoomInfoResponse['me'] = null;
     const user = await getCurrentUser(c);
     if (user) {
-      const role = getMemberRole(ws.id, user.id);
+      const role = await getMemberRole(ws.id, user.id);
       if (role) {
         me = { kind: 'member', role, user };
       }
@@ -75,7 +75,7 @@ export const roomRoutes = new Hono()
   .post('/:slug/guest', async (c) => {
     const slug = c.req.param('slug');
     assertRateLimit(`guest-join:${slug}:${c.req.header('x-forwarded-for') ?? 'local'}`, 20, 60_000);
-    const ws = getWorkspaceBySlugOrThrow(slug);
+    const ws = await getWorkspaceBySlugOrThrow(slug);
 
     if (!ws.allowGuests) {
       throw new HttpApiError(403, 'GUESTS_DISABLED', 'Kantor ini tidak mengizinkan tamu tanpa login.');
@@ -93,7 +93,7 @@ export const roomRoutes = new Hono()
       }
     }
 
-    const limits = getPlanLimits(ws.planId);
+    const limits = await getPlanLimits(ws.planId);
     const { onlineGuests } = presenceStore.getWorkspaceCounts(ws.id);
     assertQuota(
       limits,
@@ -103,10 +103,9 @@ export const roomRoutes = new Hono()
       `Kapasitas tamu online sudah penuh (${limits.maxGuestsConcurrent}).`,
     );
 
-    // Prevent pass-minting abuse (cap unexpired passes at 10x concurrent limit)
     if (limits.maxGuestsConcurrent !== null) {
       const nowIso = new Date().toISOString();
-      const activePassesRow = db
+      const activePassesRow = await db
         .select({ total: count() })
         .from(guestPasses)
         .where(and(eq(guestPasses.workspaceId, ws.id), gt(guestPasses.expiresAt, nowIso)))
@@ -126,16 +125,14 @@ export const roomRoutes = new Hono()
     const now = new Date();
     const expiresAt = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
 
-    db.insert(guestPasses)
-      .values({
-        id,
-        workspaceId: ws.id,
-        name: parsed.data.name,
-        avatarJson: JSON.stringify(parsed.data.avatar),
-        expiresAt,
-        createdAt: now.toISOString(),
-      })
-      .run();
+    await db.insert(guestPasses).values({
+      id,
+      workspaceId: ws.id,
+      name: parsed.data.name,
+      avatarJson: JSON.stringify(parsed.data.avatar),
+      expiresAt,
+      createdAt: now.toISOString(),
+    });
 
     await issueGuestCookie(c, slug, id, ws.id);
 
@@ -150,7 +147,7 @@ export const roomRoutes = new Hono()
 
 export const mediaRoutes = new Hono().post('/:slug/livekit-token', async (c) => {
   const slug = c.req.param('slug');
-  const ws = getWorkspaceBySlugOrThrow(slug);
+  const ws = await getWorkspaceBySlugOrThrow(slug);
 
   const raw = await c.req.json().catch(() => ({}));
   const parsed = livekitTokenSchema.safeParse(raw ?? {});
@@ -164,7 +161,7 @@ export const mediaRoutes = new Hono().post('/:slug/livekit-token', async (c) => 
 
   const user = await getCurrentUser(c);
   if (user) {
-    const role = getMemberRole(ws.id, user.id);
+    const role = await getMemberRole(ws.id, user.id);
     if (role) {
       identity = user.id;
       name = user.name;
@@ -184,7 +181,7 @@ export const mediaRoutes = new Hono().post('/:slug/livekit-token', async (c) => 
     throw new HttpApiError(401, 'UNAUTHORIZED', 'Masuk sebagai anggota atau tamu untuk terhubung ke audio/video.');
   }
 
-  const limits = getPlanLimits(ws.planId);
+  const limits = await getPlanLimits(ws.planId);
   const { onlineUsers } = presenceStore.getWorkspaceCounts(ws.id);
   assertQuota(
     limits,

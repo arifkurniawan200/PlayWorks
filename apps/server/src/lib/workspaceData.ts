@@ -26,16 +26,16 @@ export function parseAllowedDomains(raw: string | null | undefined): string[] {
   }
 }
 
-export function getWorkspaceBySlugOrThrow(slug: string): WorkspaceRow {
-  const ws = db.select().from(workspaces).where(eq(workspaces.slug, slug)).get();
+export async function getWorkspaceBySlugOrThrow(slug: string): Promise<WorkspaceRow> {
+  const ws = await db.select().from(workspaces).where(eq(workspaces.slug, slug)).get();
   if (!ws) {
     throw new HttpApiError(404, 'NOT_FOUND', `Kantor "${slug}" tidak ditemukan.`);
   }
   return ws;
 }
 
-export function getMemberRole(workspaceId: string, userId: string): Role | null {
-  const row = db
+export async function getMemberRole(workspaceId: string, userId: string): Promise<Role | null> {
+  const row = await db
     .select({ role: workspaceMembers.role })
     .from(workspaceMembers)
     .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)))
@@ -43,12 +43,12 @@ export function getMemberRole(workspaceId: string, userId: string): Role | null 
   return (row?.role as Role | undefined) ?? null;
 }
 
-export function requireWorkspaceRole(
+export async function requireWorkspaceRole(
   workspaceId: string,
   userId: string,
   allowedRoles?: Role[],
-): Role {
-  const role = getMemberRole(workspaceId, userId);
+): Promise<Role> {
+  const role = await getMemberRole(workspaceId, userId);
   if (!role) {
     throw new HttpApiError(403, 'FORBIDDEN', 'Anda bukan anggota kantor ini.');
   }
@@ -58,14 +58,14 @@ export function requireWorkspaceRole(
   return role;
 }
 
-export function computeWorkspaceUsage(ws: WorkspaceRow) {
-  const limits = getPlanLimits(ws.planId);
-  const memberCountRow = db
+export async function computeWorkspaceUsage(ws: WorkspaceRow) {
+  const limits = await getPlanLimits(ws.planId);
+  const memberCountRow = await db
     .select({ total: count() })
     .from(workspaceMembers)
     .where(eq(workspaceMembers.workspaceId, ws.id))
     .get();
-  const floorRows = db
+  const floorRows = await db
     .select({ mapDataJson: floors.mapDataJson })
     .from(floors)
     .where(eq(floors.workspaceId, ws.id))
@@ -108,8 +108,8 @@ export function toWorkspaceSummary(ws: WorkspaceRow, myRole: Role): WorkspaceSum
   };
 }
 
-export function toWorkspaceDetail(ws: WorkspaceRow, myRole: Role): WorkspaceDetailDTO {
-  const { limits, usage } = computeWorkspaceUsage(ws);
+export async function toWorkspaceDetail(ws: WorkspaceRow, myRole: Role): Promise<WorkspaceDetailDTO> {
+  const { limits, usage } = await computeWorkspaceUsage(ws);
   return {
     ...toWorkspaceSummary(ws, myRole),
     ownerId: ws.ownerId,

@@ -121,7 +121,7 @@ export async function getGuestPassFromToken(
     ) {
       return null;
     }
-    const row = db
+    const row = await db
       .select()
       .from(guestPasses)
       .where(eq(guestPasses.id, payload.sub))
@@ -142,7 +142,7 @@ export async function getCurrentUser(c: Context): Promise<UserDTO | null> {
   const token = getCookie(c, SESSION_COOKIE);
   const userId = await getUserIdFromToken(token);
   if (!userId) return null;
-  const row = db.select().from(users).where(eq(users.id, userId)).get();
+  const row = await db.select().from(users).where(eq(users.id, userId)).get();
   return row ? toUserDTO(row) : null;
 }
 

@@ -16,7 +16,7 @@ import { floorRoutes } from './routes/floors';
 import { mediaRoutes, roomRoutes } from './routes/rooms';
 import { attachWebSocketServer } from './realtime/ws';
 
-initDatabase();
+await initDatabase();
 
 export const app = new Hono();
 

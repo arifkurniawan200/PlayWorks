@@ -69,9 +69,9 @@ export const authRoutes = new Hono()
     if (parsed.data.avatar !== undefined) updates.avatarJson = JSON.stringify(parsed.data.avatar);
 
     if (Object.keys(updates).length > 0) {
-      db.update(users).set(updates).where(eq(users.id, user.id)).run();
+      await db.update(users).set(updates).where(eq(users.id, user.id));
     }
-    const fresh = db.select().from(users).where(eq(users.id, user.id)).get()!;
+    const fresh = (await db.select().from(users).where(eq(users.id, user.id)).get())!;
     return c.json({ user: toUserDTO(fresh) });
   })
   .post('/dev-login', async (c) => {
@@ -85,26 +85,27 @@ export const authRoutes = new Hono()
       throw new HttpApiError(422, 'VALIDATION', 'Masukkan nama minimal 2 karakter.', parsed.error.flatten());
     }
 
-    const email = (parsed.data.email ?? `${parsed.data.name.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@dev.playworks.local`).toLowerCase();
-    let row = db.select().from(users).where(eq(users.email, email)).get();
+    const email = (
+      parsed.data.email ??
+      `${parsed.data.name.toLowerCase().replace(/[^a-z0-9]+/g, '.')}@dev.playworks.local`
+    ).toLowerCase();
+    let row = await db.select().from(users).where(eq(users.email, email)).get();
     if (!row) {
       const id = randomId();
-      db.insert(users)
-        .values({
-          id,
-          email,
-          name: parsed.data.name,
-          pictureUrl: null,
-          avatarJson: JSON.stringify(DEFAULT_AVATAR),
-          provider: 'dev',
-          googleSub: null,
-          createdAt: new Date().toISOString(),
-        })
-        .run();
-      row = db.select().from(users).where(eq(users.id, id)).get()!;
+      await db.insert(users).values({
+        id,
+        email,
+        name: parsed.data.name,
+        pictureUrl: null,
+        avatarJson: JSON.stringify(DEFAULT_AVATAR),
+        provider: 'dev',
+        googleSub: null,
+        createdAt: new Date().toISOString(),
+      });
+      row = (await db.select().from(users).where(eq(users.id, id)).get())!;
     } else if (row.name !== parsed.data.name) {
-      db.update(users).set({ name: parsed.data.name }).where(eq(users.id, row.id)).run();
-      row = db.select().from(users).where(eq(users.id, row.id)).get()!;
+      await db.update(users).set({ name: parsed.data.name }).where(eq(users.id, row.id));
+      row = (await db.select().from(users).where(eq(users.id, row.id)).get())!;
     }
 
     await issueSessionCookie(c, row.id);
@@ -166,36 +167,34 @@ export const authRoutes = new Hono()
     const displayName = claims.name?.trim() || email?.split('@')[0] || 'Pengguna PlayWorks';
     const pictureUrl = claims.picture ?? null;
 
-    let row = db.select().from(users).where(eq(users.googleSub, claims.sub)).get();
+    let row = await db.select().from(users).where(eq(users.googleSub, claims.sub)).get();
     if (!row && email) {
-      row = db.select().from(users).where(eq(users.email, email)).get();
+      row = await db.select().from(users).where(eq(users.email, email)).get();
     }
 
     if (!row) {
       const id = randomId();
-      db.insert(users)
-        .values({
-          id,
-          email,
-          name: displayName,
-          pictureUrl,
-          avatarJson: JSON.stringify(DEFAULT_AVATAR),
-          provider: 'google',
-          googleSub: claims.sub,
-          createdAt: new Date().toISOString(),
-        })
-        .run();
-      row = db.select().from(users).where(eq(users.id, id)).get()!;
+      await db.insert(users).values({
+        id,
+        email,
+        name: displayName,
+        pictureUrl,
+        avatarJson: JSON.stringify(DEFAULT_AVATAR),
+        provider: 'google',
+        googleSub: claims.sub,
+        createdAt: new Date().toISOString(),
+      });
+      row = (await db.select().from(users).where(eq(users.id, id)).get())!;
     } else {
-      db.update(users)
+      await db
+        .update(users)
         .set({
           googleSub: claims.sub,
           provider: 'google',
           name: row.name || displayName,
           pictureUrl: pictureUrl ?? row.pictureUrl,
         })
-        .where(eq(users.id, row.id))
-        .run();
+        .where(eq(users.id, row.id));
     }
 
     await issueSessionCookie(c, row.id);

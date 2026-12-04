@@ -63,7 +63,7 @@ flowchart TB
         API["Hono HTTP API (Auth Google/Guest, Entitlement Guard, Workspaces, Maps)"]
         WS["Native WebSocket (/ws — Presence, Chat, Lock/Knock, Whiteboard, Map Sync)"]
         Hub["In-Memory Room Hub (Redis-ready Interface)"]
-        DB[("SQLite via better-sqlite3 + Drizzle ORM (1-line switch ke PostgreSQL)")]
+        DB[("SQLite via @libsql/client + Drizzle ORM (tanpa Python/node-gyp, siap Turso/Postgres)")]
     end
 
     SFU["LiveKit SFU Server (Single Go Binary / Docker)"]
@@ -84,7 +84,7 @@ flowchart TB
 | **2D World & Mapmaker** | Custom HTML5 Canvas 2D | Tanpa overhead Phaser/Pixi (~1.2 MB+), 60 FPS stabil, nol konflik WebGL dengan video WebRTC, kode renderer dipakai ulang oleh Studio Mapmaker & Dashboard Heartbeat. |
 | **Frontend UI** | React 19 + Vite + Tailwind CSS v4 + Zustand | Bundle utama **147 KB gzipped JS** & **7.9 KB gzipped CSS**; `livekit-client` dimuat *on-demand*. |
 | **Backend & Realtime** | Hono + native `ws` (TypeScript) | Satu proses ringan (~60 MB RAM), validasi Zod penuh, latensi rendah. |
-| **Database** | SQLite (`better-sqlite3`) + Drizzle ORM | Nol container DB tambahan saat mulai; migrasi Drizzle siap pakai & mudah pindah ke PostgreSQL saat scale-up. |
+| **Database** | SQLite (`@libsql/client`) + Drizzle ORM | Prebuilt binary (tanpa Python/`node-gyp` di Windows), nol container DB tambahan, & siap migrasi ke Turso/PostgreSQL. |
 | **Auth** | Arctic (Google OAuth 2.0 PKCE) + JWT Cookie + scrypt | Aman, standar industri, mendukung Google OAuth sekaligus Guest tanpa login. |
 | **Audio/Video/Screen** | LiveKit SFU (`livekit-server-sdk` v2) | Binary Go ringan dengan *selective subscription* untuk audio spasial & ruang rapat privat. |
 
