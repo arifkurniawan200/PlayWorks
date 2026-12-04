@@ -1,5 +1,5 @@
 import type { AvatarAppearance, PresenceStatus, Role } from './api';
-import type { Facing } from './map';
+import type { Facing, MapData } from './map';
 
 export type EmoteType = 'wave' | 'coffee' | 'sparkle' | 'celebrate';
 export type ChatScope = 'global' | 'zone' | 'dm';
@@ -156,4 +156,5 @@ export type ServerWsMessage =
   | { type: 'wb_snapshot'; boardId: string; strokes: WhiteboardStroke[] }
   | { type: 'wb_stroke'; boardId: string; stroke: WhiteboardStroke }
   | { type: 'wb_clear'; boardId: string; byName: string }
+  | { type: 'map_updated'; floorIndex: number; map: MapData; byName: string }
   | { type: 'error'; message: string };

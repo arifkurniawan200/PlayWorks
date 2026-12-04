@@ -792,11 +792,14 @@ export function OfficeHud({
           onClick={() => setChatOpen(!chatOpen)}
         />
         {canMapmaker && (
-          <DockButton
-            icon={<IconMap size={17} />}
-            label="Studio"
-            onClick={() => pushToast('PlayWorks Studio Mapmaker hadir pada Fase 4.', 'gold')}
-          />
+          <Link
+            to={`/studio/${workspaceSlug}`}
+            aria-label="Buka PlayWorks Studio Mapmaker"
+            className="flex min-w-13 flex-col items-center justify-center gap-0.5 rounded-xl px-2.5 py-1.5 text-[10px] font-semibold text-fog-200 hover:bg-ink-700/80 hover:text-gold-300 transition-colors"
+          >
+            <IconMap size={17} />
+            <span>Studio</span>
+          </Link>
         )}
       </nav>
 

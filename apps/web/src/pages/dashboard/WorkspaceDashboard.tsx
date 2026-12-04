@@ -394,13 +394,12 @@ export function WorkspaceDashboard() {
                       Pantau tata ruang & zona aktif di Lantai 1 secara langsung.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => notify('PlayWorks Studio Mapmaker hadir pada Fase 4.', 'gold')}
-                    className="btn-ghost h-8 px-3 text-xs"
+                  <Link
+                    to={`/studio/${ws.slug}`}
+                    className="btn-ghost h-8 px-3 text-xs hover:border-gold-400/60 hover:text-gold-300"
                   >
                     Buka Mapmaker
-                  </button>
+                  </Link>
                 </div>
 
                 {floorMap && <HeartbeatPreview map={floorMap} heartbeat={heartbeat} />}

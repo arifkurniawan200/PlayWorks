@@ -21,6 +21,7 @@ import {
   getWorkspaceBySlugOrThrow,
   requireWorkspaceRole,
 } from '../lib/workspaceData';
+import { presenceStore } from '../realtime/presence';
 
 const floorMaterialEnum = z.enum([
   'void',
@@ -330,5 +331,11 @@ export const floorRoutes = new Hono()
       .run();
 
     const fresh = db.select().from(floors).where(eq(floors.id, row.id)).get()!;
+    presenceStore.broadcastFloor(ws.id, idx, {
+      type: 'map_updated',
+      floorIndex: idx,
+      map: parsed.data.map as MapData,
+      byName: user.name,
+    });
     return c.json({ floor: toFloorDTO(fresh) });
   });

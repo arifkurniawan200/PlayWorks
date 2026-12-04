@@ -520,6 +520,14 @@ export function RoomPage() {
             break;
           }
 
+          case 'map_updated': {
+            if (msg.floorIndex === currentFloorIdx) {
+              setMapData(msg.map);
+              s.pushToast(`Tata ruang diperbarui oleh ${msg.byName}!`, 'gold');
+            }
+            break;
+          }
+
           case 'error': {
             s.pushToast(msg.message, 'danger');
             break;
